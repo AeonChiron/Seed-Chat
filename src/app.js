@@ -160,13 +160,13 @@ if (purifyOk) {
     }
   });
 }
-const MD_CSS = `:host{display:block;color:#eceef5;font:15.5px/1.65 "Onest Variable","Segoe UI",system-ui,sans-serif}
+const MD_CSS = `:host{display:block;color:#eceef5;font:1.0625rem/1.7 "Geist Variable","Segoe UI",system-ui,sans-serif}
 p{margin:0 0 .8em}p:last-child{margin-bottom:0}h1,h2,h3{font-weight:600;letter-spacing:-.01em;margin:1.1em 0 .4em;line-height:1.3}
 h1{font-size:1.3em}h2{font-size:1.15em}h3{font-size:1.02em}ul,ol{margin:0 0 .8em;padding-left:1.3em}li{margin:.2em 0}
-code{font-family:"Cascadia Code",Consolas,monospace;font-size:.88em;background:rgba(255,255,255,.07);padding:.1em .35em;border-radius:6px}
-pre{background:rgba(8,9,14,.85);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:14px 16px;overflow:auto;margin:0 0 .8em}
-pre code{background:none;padding:0;font-size:.86em}a{color:#a9bcff}blockquote{margin:0 0 .8em;padding-left:12px;border-left:2px solid rgba(255,255,255,.15);color:#a6abbd}
-table{border-collapse:collapse;margin:0 0 .8em}td,th{border:1px solid rgba(255,255,255,.1);padding:6px 10px;text-align:left}hr{border:0;border-top:1px solid rgba(255,255,255,.1)}`;
+code{font-family:"Cascadia Code",Consolas,monospace;font-size:.88em;background:rgba(255,255,255,.07);padding:.1em .35em;border-radius:0.375rem}
+pre{background:rgba(8,9,14,.85);border:1px solid rgba(255,255,255,.08);border-radius:0.875rem;padding:0.875rem 1rem;overflow:auto;margin:0 0 .8em}
+pre code{background:none;padding:0;font-size:.86em}a{color:#a9bcff}blockquote{margin:0 0 .8em;padding-left:0.75rem;border-left:2px solid rgba(255,255,255,.15);color:#a6abbd}
+table{border-collapse:collapse;margin:0 0 .8em}td,th{border:1px solid rgba(255,255,255,.1);padding:0.375rem 0.625rem;text-align:left}hr{border:0;border-top:1px solid rgba(255,255,255,.1)}`;
 function setMarkdown(host, text) {
   const root = host.shadowRoot || host.attachShadow({ mode: "open" });
   if (!purifyOk) { root.textContent = text; return; }
@@ -301,7 +301,7 @@ function deleteChat(id) {
 }
 
 /* ---------- sending ---------- */
-function autosize() { const t = $("input"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 240) + "px"; }
+function autosize() { const t = $("input"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, parseFloat(getComputedStyle(t).maxHeight) || 240) + "px"; }
 function setBusy(b) { S.busy = b; $("main").classList.toggle("busy", b); $("send").setAttribute("aria-label", b ? "Stop" : "Send"); }
 
 async function send() {
