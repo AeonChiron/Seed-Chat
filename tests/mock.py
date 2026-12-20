@@ -3,6 +3,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 APP = sys.argv[1]
 ROOT = os.path.dirname(os.path.abspath(APP))
 STATE = {"voice": False, "applied": False}
+TOKEN = "t0ken" * 8
 chats = {"v": "[]"}
 class App(BaseHTTPRequestHandler):
     def log_message(self,*a): pass
@@ -11,7 +12,7 @@ class App(BaseHTTPRequestHandler):
     def send(self, code, typ, body):
         b = body.encode(); self.send_response(code); self.send_header("Content-Type", typ); self.send_header("Content-Length", str(len(b))); self.hdrs(); self.end_headers(); self.wfile.write(b)
     def guard(self):
-        if self.path.startswith("/api/") and self.headers.get("X-Seed") != "1": self.send(403,"text/plain","Forbidden"); return False
+        if self.path.startswith("/api/") and self.path != "/api/ping" and self.headers.get("X-Seed") != TOKEN: self.send(403,"text/plain","Forbidden"); return False
         return True
     def do_GET(self):
         if not self.guard(): return
@@ -21,7 +22,7 @@ class App(BaseHTTPRequestHandler):
             b=open(f,"rb").read(); self.send_response(200)
             self.send_header("Content-Type","application/wasm" if f.endswith(".wasm") else "text/javascript"); self.send_header("Content-Length",str(len(b))); self.hdrs(); self.end_headers(); self.wfile.write(b); return
         if self.path.startswith("/models/"): return self.send(404,"text/plain","no")
-        if self.path == "/": self.send(200,"text/html; charset=utf-8",open(APP).read())
+        if self.path == "/": self.send(200,"text/html; charset=utf-8",open(APP).read().replace("__SEED_TOKEN__", TOKEN))
         elif self.path == "/api/version": self.send(200,"application/json",json.dumps({"version":"1.1.0"}))
         elif self.path == "/api/voice": self.send(200,"application/json",json.dumps({"ready":STATE["voice"]}))
         elif self.path == "/api/ping": self.send(200,"application/json",'{"ok":true}')

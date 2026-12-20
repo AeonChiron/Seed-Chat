@@ -57,6 +57,24 @@ for ($i = 0; $i -lt 20 -and -not $started; $i++) {
 }
 if (-not $started) { exit }
 
+# Windows marks downloaded files and asks "are you sure?" every time Start Seed Chat.bat runs.
+# Seed Chat clears that mark on its own files only, once they're running.
+try {
+  Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -notlike "$dataDir\*" -and $_.FullName -notlike "$modelsDir\*" } |
+    Unblock-File -ErrorAction SilentlyContinue
+} catch {}
+
+# A random secret, made once and kept in data\token.txt. Only the Seed Chat page gets it, so other
+# websites open in your browser can't use this server.
+$tokenFile = Join-Path $dataDir 'token.txt'
+if (-not (Test-Path $tokenFile)) {
+  $bytes = New-Object byte[] 32
+  [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+  [IO.File]::WriteAllText($tokenFile, (($bytes | ForEach-Object { $_.ToString('x2') }) -join ''), $utf8)
+}
+$token = ([IO.File]::ReadAllText($tokenFile, $utf8)).Trim()
+
 function Add-Headers($res) {
   $res.Headers['Cache-Control'] = 'no-store'
   $res.Headers['X-Content-Type-Options'] = 'nosniff'
@@ -208,13 +226,13 @@ while ($listener.IsListening) {
     if ($origin -and $origin -ne "http://localhost:$port" -and $origin -ne "http://127.0.0.1:$port") { Send $res 403 'text/plain' 'Forbidden'; continue }
     $path = [Uri]::UnescapeDataString($req.Url.AbsolutePath)
     $method = $req.HttpMethod
-    if ($path.StartsWith('/api/') -and $req.Headers['X-Seed'] -ne '1') { Send $res 403 'text/plain' 'Forbidden'; continue }
+    if ($path.StartsWith('/api/') -and $path -ne '/api/ping' -and $req.Headers['X-Seed'] -ne $token) { Send $res 403 'text/plain' 'Forbidden'; continue }
 
     if (($method -eq 'GET' -or $method -eq 'HEAD') -and $path.StartsWith('/vendor/')) { Send-File $res $vendorDir $path.Substring(8) ($method -eq 'HEAD'); continue }
     if (($method -eq 'GET' -or $method -eq 'HEAD') -and $path.StartsWith('/models/')) { Send-File $res $modelsDir $path.Substring(8) ($method -eq 'HEAD'); continue }
 
     switch ("$method $path") {
-      'GET /' { Send $res 200 'text/html; charset=utf-8' ([IO.File]::ReadAllText($page, $utf8)) }
+      'GET /' { Send $res 200 'text/html; charset=utf-8' (([IO.File]::ReadAllText($page, $utf8)).Replace('__SEED_TOKEN__', $token)) }
       'GET /api/ping' { Send $res 200 'application/json' '{"ok":true}' }
       'GET /api/version' { Send-Json $res @{ version = (Get-AppVersion) } }
       'GET /api/chats' {
