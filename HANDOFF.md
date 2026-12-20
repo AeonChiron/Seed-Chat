@@ -53,43 +53,35 @@ data\chats.json      ->  saved chats (git-ignored)
 - Claude's built-in browser pane can't fetch 127.0.0.1:11434 from the localhost:8765 page. Edge can.
   For testing from the built-in browser, open a tab on 127.0.0.1:11434 and call the API same-origin.
 
-## Next tasks (Seed asked for these)
+## Done in 1.1.0
 
-1. **Shorter model name.** The message box says "Message Huihui Qwen4-abliterated ..." - make it short,
-   e.g. "Message Qwen4". The model pill can show "Qwen4-abliterated"; the full name stays in the menu.
-2. **Voice typing that stays local.** Mic button in the composer. Plan:
-   - Whisper in the page with transformers.js 4.3.2 (`@huggingface/transformers`) on the wasm backend.
-     Serve `vendor/transformers.min.js`, `vendor/ort-wasm-simd-threaded.jsep.mjs` and the matching
-     `.wasm` from onnxruntime-web `1.31.0-dev.20260914-8d85527a0` (the version transformers 4.3.2 depends on).
-     Set `env.backends.onnx.wasm.wasmPaths = "/vendor/"`, `env.allowRemoteModels = false`,
-     `env.localModelPath = "/models/"`.
-   - Model `onnx-community/whisper-base` (multilingual: Seed writes English and French), dtype q8:
-     config.json, generation_config.json, preprocessor_config.json, tokenizer.json, tokenizer_config.json,
-     onnx/encoder_model_quantized.onnx (23 MB), onnx/decoder_model_merged_quantized.onnx (54 MB).
-     server.ps1 downloads these once into `models\whisper-base\` when Seed presses a button, then
-     serves `/models/` and `/vendor/` as static files (guard against path traversal; .wasm must be
-     served as application/wasm).
-   - CSP needs `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'` and `worker-src 'self' blob:`.
-   - Record with MediaRecorder, decode with `new AudioContext({ sampleRate: 16000 })`, transcribe,
-     append to the input. Don't use the Web Speech recognition API: in Edge it sends audio to Microsoft.
-   - Seed's wording was "mic myself up so I can hear my audio" - confirm whether he also wants replies
-     read aloud. If so, use speechSynthesis with `voice.localService === true` only (Edge's
-     "Online (Natural)" voices are cloud).
-3. **Update button, no manual restart.** Repo is public at github.com/AeonChiron/Seed-Chat.
-   - `version.txt` holds the version. "Check for updates" reads
-     `https://raw.githubusercontent.com/AeonChiron/Seed-Chat/main/version.txt`.
-   - "Update" downloads `https://codeload.github.com/AeonChiron/Seed-Chat/zip/refs/heads/main`,
-     backs up the current files to `backup\<version>\`, copies the new ones over, never touches
-     `data\`, `models\` or `backup\`. If server.ps1 changed, stop the listener, start a fresh
-     server.ps1 with a -NoOpen switch, and have the page poll /api/ping then reload.
-   - PowerShell 5.1: set `[Net.ServicePointManager]::SecurityProtocol = 'Tls12'` and
-     `$ProgressPreference = 'SilentlyContinue'` before downloads.
-4. **Look at the Cloudroom GitHub repo** Seed mentioned for architecture ideas. Ask him for the link.
-   (Cloudroom made `davidondrej/Qwen4-35B-A3B-Cloudroom-GGUF`; Seed has `.cloudroom` folders in his home.)
-5. Later: OpenCode wired to the local model. Abliterated models follow injected instructions, so only run
+- Short model names: the message box says "Message Qwen4", the pill says "Qwen4-abliterated".
+- Update button, top right. Checks github.com/AeonChiron/Seed-Chat/version.txt once at start (one small
+  request) and lights up when there's a newer version. One click downloads the repo zip, backs up the
+  current files to `backup\<version>\`, copies the new ones in (never data\, models\, backup\), and
+  restarts server.ps1 by itself if it changed.
+- Voice typing: mic button (Ctrl+M). Whisper base q8 runs in the page with transformers.js 4.3.2 and
+  onnxruntime-web asyncify wasm, served from `vendor/`. Pressing "Download speech model" in Models and setup
+  downloads the three library files from jsDelivr (checked against SHA-256 in server.ps1) and the model
+  into `models\whisper-base\` from Hugging Face. `vendor/` is NOT in git: GitHub push protection flags a
+  false-positive "Mistral AI API Key" inside transformers.min.js, so don't commit it.
+- Read aloud on replies, using only Windows voices that run on the PC (`voice.localService`).
+- Retry (Alt+R), Esc stops a reply, Ctrl+K model menu, Ctrl+N new chat, / focuses the message box.
+- server.ps1 sends COOP/COEP headers so the page is cross-origin isolated (multi-threaded wasm).
+
+## Not yet checked on Seed's PC
+
+- Real Whisper inference (tested in Chrome only up to the model lookup; the model was a mock 404).
+- The update and restart flow in Windows PowerShell 5.1 (server.ps1 was reviewed but not run).
+- Read aloud voices in Edge.
+
+## Next ideas
+
+1. Look at the Cloudroom GitHub repo Seed mentioned for architecture ideas. Ask him for the link.
+2. OpenCode wired to the local model. Abliterated models follow injected instructions, so only run
    it inside one throwaway project folder with approval prompts on.
 
 ## Testing
 
 `tests/` has a mock app server + mock Ollama and a Playwright script used to test the UI in headless Chrome.
-Run `python tests/mock.py SeedChat.html` then `python tests/run.py`.
+Run `python tests/mock.py SeedChat.html` then `python tests/run.py` or `python tests/run2.py`.

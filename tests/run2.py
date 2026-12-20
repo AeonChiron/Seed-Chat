@@ -1,0 +1,52 @@
+import asyncio, json
+from playwright.async_api import async_playwright
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox","--use-fake-ui-for-media-stream","--use-fake-device-for-media-stream"])
+        ctx = await b.new_context(viewport={"width":1280,"height":800}, permissions=["microphone"])
+        pg = await ctx.new_page()
+        errs=[]; reqs=[]
+        pg.on("pageerror", lambda e: errs.append("pageerror: "+str(e)))
+        pg.on("console", lambda m: errs.append("console: "+m.text) if m.type=="error" else None)
+        pg.on("request", lambda r: reqs.append(r.url))
+        await pg.goto("http://localhost:8765/"); await pg.wait_for_timeout(1500)
+        await pg.evaluate("localStorage.setItem('seedchat.model', JSON.stringify('huihui_ai/Qwen4-abliterated:35b-a3b-UD-Q3_K_XL'))")
+        await pg.reload(); await pg.wait_for_timeout(1500)
+        print("isolated:", await pg.evaluate("crossOriginIsolated"))
+        print("placeholder:", await pg.get_attribute("#input","placeholder"), "| pill:", await pg.inner_text("#modelName"))
+        ub = await pg.query_selector("#updateBtn"); box = await ub.bounding_box()
+        print("update btn:", await pg.inner_text("#updateBtn"), "| class:", await ub.get_attribute("class"), "| right gap px:", round(1280-box["x"]-box["width"]), "top px:", round(box["y"]))
+        await pg.screenshot(path="/home/claude/test/v11-empty.png")
+        await pg.click("#updateBtn"); await pg.wait_for_timeout(1800)
+        print("after update:", (await pg.inner_text("#updateBtn")).strip(), "| class:", await pg.get_attribute("#updateBtn","class"))
+        await pg.click("#updateBtn"); await pg.wait_for_timeout(800)
+        print("second click:", (await pg.inner_text("#updateBtn")).strip(), "| toast:", await pg.inner_text("#toast"))
+        # keyboard
+        await pg.keyboard.press("Control+k"); await pg.wait_for_timeout(200)
+        print("ctrl+k menu open:", not await pg.evaluate("document.getElementById('modelMenu').hidden"))
+        await pg.keyboard.press("Escape"); await pg.mouse.click(700,700); await pg.keyboard.press("/")
+        print("/ focuses input:", await pg.evaluate("document.activeElement.id"))
+        # mic before voice model -> opens setup at voice card
+        await pg.click("#micBtn"); await pg.wait_for_timeout(1200)
+        print("setup opened:", not await pg.evaluate("document.getElementById('sheetBg').hidden"), "| voice card:", (await pg.inner_text("#voiceCard"))[:90])
+        await pg.click("#voiceCard button.btn"); await pg.wait_for_timeout(600)
+        print("after voice download:", (await pg.inner_text("#voiceCard"))[:60])
+        print("keyboard section:", "Ctrl+M" in await pg.inner_text("#sheetBody"))
+        await pg.screenshot(path="/home/claude/test/v11-setup.png", full_page=True)
+        await pg.keyboard.press("Escape")
+        # mic record
+        await pg.click("#micBtn"); await pg.wait_for_timeout(1500)
+        print("mic state while recording:", await pg.get_attribute("#micBtn","data-state"))
+        await pg.screenshot(path="/home/claude/test/v11-rec.png")
+        await pg.keyboard.press("Control+m"); await pg.wait_for_timeout(6000)
+        print("mic state after:", await pg.get_attribute("#micBtn","data-state"), "| toast:", await pg.inner_text("#toast"))
+        # chat + retry
+        await pg.fill("#input","hi"); await pg.keyboard.press("Enter"); await pg.wait_for_timeout(2500)
+        print("meta:", (await pg.inner_text(".msg-ai .meta")).replace("\n"," | "))
+        await pg.keyboard.press("Alt+r"); await pg.wait_for_timeout(2500)
+        print("ai messages after Alt+R:", await pg.evaluate("document.querySelectorAll('.msg-ai').length"))
+        await pg.screenshot(path="/home/claude/test/v11-chat.png")
+        print("errors:", errs[:6])
+        print("outside requests:", sorted({u for u in reqs if not u.startswith(("http://localhost:8765","http://127.0.0.1:11434","data:","blob:"))}))
+        await b.close()
+asyncio.run(main())

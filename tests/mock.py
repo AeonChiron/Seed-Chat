@@ -1,17 +1,29 @@
-import json, time, threading, sys
+import json, time, threading, sys, os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 APP = sys.argv[1]
+ROOT = os.path.dirname(os.path.abspath(APP))
+STATE = {"voice": False, "applied": False}
 chats = {"v": "[]"}
 class App(BaseHTTPRequestHandler):
     def log_message(self,*a): pass
+    def hdrs(self):
+        self.send_header("Cross-Origin-Opener-Policy","same-origin"); self.send_header("Cross-Origin-Embedder-Policy","require-corp"); self.send_header("Cross-Origin-Resource-Policy","same-origin")
     def send(self, code, typ, body):
-        b = body.encode(); self.send_response(code); self.send_header("Content-Type", typ); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+        b = body.encode(); self.send_response(code); self.send_header("Content-Type", typ); self.send_header("Content-Length", str(len(b))); self.hdrs(); self.end_headers(); self.wfile.write(b)
     def guard(self):
         if self.path.startswith("/api/") and self.headers.get("X-Seed") != "1": self.send(403,"text/plain","Forbidden"); return False
         return True
     def do_GET(self):
         if not self.guard(): return
+        if self.path.startswith("/vendor/"):
+            f=os.path.join(ROOT,"vendor",os.path.basename(self.path))
+            if not os.path.exists(f): return self.send(404,"text/plain","no")
+            b=open(f,"rb").read(); self.send_response(200)
+            self.send_header("Content-Type","application/wasm" if f.endswith(".wasm") else "text/javascript"); self.send_header("Content-Length",str(len(b))); self.hdrs(); self.end_headers(); self.wfile.write(b); return
+        if self.path.startswith("/models/"): return self.send(404,"text/plain","no")
         if self.path == "/": self.send(200,"text/html; charset=utf-8",open(APP).read())
+        elif self.path == "/api/version": self.send(200,"application/json",json.dumps({"version":"1.1.0"}))
+        elif self.path == "/api/voice": self.send(200,"application/json",json.dumps({"ready":STATE["voice"]}))
         elif self.path == "/api/ping": self.send(200,"application/json",'{"ok":true}')
         elif self.path == "/api/chats": self.send(200,"application/json",chats["v"])
         elif self.path == "/api/hw": self.send(200,"application/json",json.dumps({"totalGB":31.8,"freeGB":18.2,"gpus":["NVIDIA GeForce RTX 4070"],"vram":[],"nvidia":"NVIDIA GeForce RTX 4070, 12282","drive":"C","diskFreeGB":210.4,"ollama":"C:\\Users\\seed\\AppData\\Local\\Programs\\Ollama\\ollama.exe","ollamaHost":None}))
@@ -21,6 +33,9 @@ class App(BaseHTTPRequestHandler):
         n=int(self.headers["Content-Length"]); chats["v"]=self.rfile.read(n).decode(); self.send(200,"application/json",'{"ok":true}')
     def do_POST(self):
         if not self.guard(): return
+        if self.path == "/api/update/check": return self.send(200,"application/json",json.dumps({"current":"1.1.0","latest":"1.1.1","newer": not STATE["applied"]}))
+        if self.path == "/api/update/apply": STATE["applied"]=True; return self.send(200,"application/json",json.dumps({"ok":True,"version":"1.1.1","restart":False}))
+        if self.path == "/api/voice/setup": STATE["voice"]=True; return self.send(200,"application/json",'{"ok":true}')
         self.send(200,"application/json",'{"ok":true}')
 class Ol(BaseHTTPRequestHandler):
     protocol_version="HTTP/1.1"
@@ -35,7 +50,7 @@ class Ol(BaseHTTPRequestHandler):
         b=json.dumps(obj).encode(); self.send_response(200); self.cors(); self.send_header("Content-Type","application/json"); self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
         if self.path=="/api/version": self.j({"version":"0.40.21"})
-        elif self.path=="/api/tags": self.j({"models":[{"name":"llama3.2:3b","size":2019393189}]})
+        elif self.path=="/api/tags": self.j({"models":[{"name":"huihui_ai/Qwen4-abliterated:35b-a3b-UD-Q3_K_XL","size":31800000000},{"name":"llama3.2:3b","size":2019393189}]})
     def do_POST(self):
         body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.send_response(200); self.cors(); self.send_header("Content-Type","application/x-ndjson"); self.send_header("Transfer-Encoding","chunked"); self.end_headers()

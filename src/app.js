@@ -186,9 +186,13 @@ function renderStatus() {
   dot.classList.add("ok"); t.textContent = `Ollama is running`;
 }
 function shortName(n) { return n.replace(/^hf\.co\/[^/]+\//, "").replace(/^huihui_ai\//, "Huihui ").replace(/-GGUF:/i, " ").replace(/:35b-a3b-/, " 35B ").replace(/:latest$/, ""); }
+// "huihui_ai/Qwen4-abliterated:35b-a3b-UD-Q3_K_XL" -> pill "Qwen4-abliterated", message box "Qwen4"
+const pillName = (n) => n.replace(/^.*\//, "").replace(/:latest$/, "").replace(/:.*$/, "");
+const tinyName = (n) => pillName(n).split(/[-_]/)[0];
 function renderModelName() {
-  $("modelName").textContent = S.model ? shortName(S.model) : "Pick a model";
-  $("input").placeholder = S.model ? `Message ${shortName(S.model).split(" ")[0]}` : "Ask anything";
+  $("modelName").textContent = S.model ? pillName(S.model) : "Pick a model";
+  $("modelBtn").title = S.model ? shortName(S.model) : "Pick a model";
+  $("input").placeholder = S.model ? `Message ${tinyName(S.model)}` : "Ask anything";
   const noThink = S.model && S.noThink[S.model];
   $("thinkBtn").setAttribute("aria-pressed", String(S.think && !noThink));
   $("thinkBtn").disabled = !!noThink;
@@ -236,12 +240,21 @@ function updateAi(wrap, m) {
   if (m.done && !m.error) {
     if (m.stopped) meta.append(el("span", null, "Stopped"));
     if (m.tps) meta.append(el("span", null, `${m.tps} tokens/s`));
-    if (m.model) meta.append(el("span", null, shortName(m.model)));
+    if (m.model) meta.append(el("span", null, pillName(m.model)));
     if (m.content) {
       const cp = el("button", null, "Copy");
       cp.onclick = () => navigator.clipboard.writeText(m.content).then(() => { cp.textContent = "Copied"; setTimeout(() => (cp.textContent = "Copy"), 1400); }).catch(() => {});
       meta.append(cp);
+      if (localVoices().length) {
+        const say = el("button", null, "Read aloud");
+        say.onclick = () => readAloud(m.content, say);
+        meta.append(say);
+      }
     }
+  }
+  if (m.done && S.current && S.current.messages.at(-1) === m) {
+    const again = el("button", null, "Retry"); again.title = "Ask again (Alt+R)";
+    again.onclick = retryLast; meta.append(again);
   }
 }
 function renderThread() {
@@ -412,7 +425,7 @@ async function renderSetup() {
   const oc = el("div", "card");
   if (!S.ollamaPath) {
     oc.append(el("div", null, "Ollama isn't installed. Get it, install it, then reopen this."));
-    const a = el("a", "btn"); a.href = "https://ollama.com/download"; a.textContent = "Get Ollama"; a.style.cssText = "display:inline-flex;align-items:center;text-decoration:none";
+    const a = el("a", "btn"); a.href = "https://ollama.com/download"; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Get Ollama"; a.style.cssText = "display:inline-flex;align-items:center;text-decoration:none";
     oc.append(a);
   } else if (!S.ollamaOn) {
     oc.append(el("div", null, "Ollama is installed but not running."));
@@ -425,7 +438,7 @@ async function renderSetup() {
     if (S.outdated) oc.append(el("div", "err", `This version has a known download flaw. Update to ${MIN_OLLAMA} or newer before downloading models.`));
     if (exposed) oc.append(el("div", "err", `OLLAMA_HOST is set to ${S.ollamaHost}, so other devices may be able to reach Ollama, which has no password. Remove that setting unless you meant it.`));
     if (S.outdated) {
-      const a = el("a", "btn ghost"); a.href = "https://ollama.com/download"; a.textContent = "Update Ollama"; a.style.cssText = "display:inline-flex;align-items:center;text-decoration:none";
+      const a = el("a", "btn ghost"); a.href = "https://ollama.com/download"; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Update Ollama"; a.style.cssText = "display:inline-flex;align-items:center;text-decoration:none";
       oc.append(a);
     }
   }
@@ -463,6 +476,18 @@ async function renderSetup() {
   for (const m of S.models) { const r = el("div"); r.append(el("span", null, shortName(m.name)), el("span", null, (m.size / 1e9).toFixed(1) + " GB")); ml.append(r); }
   b.append(ml);
   b.append(el("p", "small", "Any model you add to Ollama shows up in the model menu."));
+
+  b.append(el("h3", null, "Voice typing"));
+  await voiceReady();
+  b.append(voiceCard());
+
+  b.append(el("h3", null, "Keyboard"));
+  const keys = el("dl", "rows");
+  for (const [k, v] of [["Enter", "Send"], ["Shift+Enter", "New line"], ["Ctrl+M", "Start or stop voice typing"], ["Esc", "Stop the reply, or close a panel"], ["Alt+R", "Retry the last reply"], ["Ctrl+N", "New chat"], ["Ctrl+K", "Pick a model"], ["/", "Jump to the message box"]]) row(keys, k, v);
+  b.append(keys);
+
+  b.append(el("h3", null, "Updates"));
+  b.append(updateCard());
 }
 async function pull(id, bar, ptxt, btn) {
   btn.disabled = true; btn.textContent = "Downloading…";
@@ -493,6 +518,194 @@ async function pull(id, bar, ptxt, btn) {
   btn.textContent = "Downloaded";
 }
 
+/* ---------- toast ---------- */
+let toastTimer = 0;
+function toast(text, ms = 4000) {
+  const t = $("toast"); t.textContent = text; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, ms);
+}
+
+/* ---------- read aloud (Windows voices on this PC only) ---------- */
+// Edge also lists "Online (Natural)" voices; those send text to Microsoft, so they're skipped.
+const localVoices = () => { try { return speechSynthesis.getVoices().filter((v) => v.localService); } catch { return []; } };
+try { speechSynthesis.onvoiceschanged = () => { if (S.current) renderThread(); }; } catch {}
+function plainText(md) {
+  return md.replace(/```[\s\S]*?```/g, " (code) ").replace(/`([^`]+)`/g, "$1").replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[*_#>|~]+/g, "").replace(/\n{2,}/g, ". ").replace(/\s+/g, " ").trim();
+}
+let speaking = null;
+function readAloud(md, btn) {
+  if (speaking) { speechSynthesis.cancel(); const was = speaking; speaking = null; was.textContent = "Read aloud"; if (was === btn) return; }
+  const text = plainText(md);
+  const french = (text.match(/[éèêàçùâîôû]|\b(le|la|les|est|une|des|pas|que|pour|avec)\b/gi) || []).length > text.split(" ").length / 12;
+  const vs = localVoices();
+  const voice = vs.find((v) => (french ? /^fr/i : /^en/i).test(v.lang)) || vs[0];
+  const u = new SpeechSynthesisUtterance(text);
+  if (voice) { u.voice = voice; u.lang = voice.lang; }
+  u.onend = u.onerror = () => { if (speaking === btn) { speaking = null; btn.textContent = "Read aloud"; } };
+  speaking = btn; btn.textContent = "Stop reading";
+  speechSynthesis.speak(u);
+}
+
+/* ---------- voice typing (Whisper, runs in this window) ---------- */
+// The speech model is downloaded once into the app's models folder, then nothing leaves the PC.
+const V = { asr: null, loading: null, rec: null, chunks: [], stream: null, state: "idle", ready: false };
+function setMic(state) {
+  V.state = state;
+  const b = $("micBtn");
+  b.dataset.state = state;
+  b.setAttribute("aria-pressed", String(state === "rec"));
+  b.title = { idle: "Voice typing", rec: "Stop and type what I said", work: "Writing down what you said" }[state];
+  b.setAttribute("aria-label", b.title);
+}
+async function voiceReady() {
+  try { const j = await (await local("/api/voice")).json(); V.ready = !!j.ready; } catch { V.ready = false; }
+  return V.ready;
+}
+function loadAsr() {
+  if (V.asr) return Promise.resolve(V.asr);
+  if (!V.loading) {
+    V.loading = (async () => {
+      const T = await import("/vendor/transformers.min.js");
+      T.env.allowRemoteModels = false;
+      T.env.allowLocalModels = true;
+      T.env.localModelPath = "/models/";
+      T.env.useBrowserCache = false;
+      T.env.backends.onnx.wasm.wasmPaths = { mjs: "/vendor/ort-wasm-simd-threaded.asyncify.mjs", wasm: "/vendor/ort-wasm-simd-threaded.asyncify.wasm" };
+      V.asr = await T.pipeline("automatic-speech-recognition", "whisper-base", { dtype: "q8", device: "wasm" });
+      return V.asr;
+    })().catch((e) => { V.loading = null; throw e; });
+  }
+  return V.loading;
+}
+async function micClick() {
+  if (V.state === "rec") { V.rec.stop(); return; }
+  if (V.state !== "idle") return;
+  if (!S.ready) { openSetup(); return; }
+  if (!V.ready && !(await voiceReady())) { await openSetup(); $("voiceCard")?.scrollIntoView({ block: "center" }); return; }
+  try {
+    V.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  } catch (e) {
+    toast(e.name === "NotAllowedError" ? "Microphone access was blocked. Allow it in the window's address bar settings, then try again." : `Couldn't use the microphone: ${e.message}`, 6000);
+    return;
+  }
+  loadAsr().catch(() => {}); // warm up while you talk
+  V.chunks = [];
+  V.rec = new MediaRecorder(V.stream);
+  V.rec.ondataavailable = (e) => { if (e.data.size) V.chunks.push(e.data); };
+  V.rec.onstop = transcribe;
+  V.rec.start();
+  setMic("rec");
+}
+async function transcribe() {
+  V.stream.getTracks().forEach((t) => t.stop());
+  setMic("work");
+  try {
+    const blob = new Blob(V.chunks, { type: V.rec.mimeType });
+    const ctx = new AudioContext({ sampleRate: 16000 });
+    const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+    ctx.close();
+    const audio = buf.getChannelData(0);
+    if (audio.length > 16000 * 0.4) {
+      const asr = await loadAsr();
+      const out = await asr(audio, { chunk_length_s: 30, stride_length_s: 5 });
+      const text = (out?.text || "").trim();
+      if (text) {
+        const i = $("input");
+        i.value = (i.value.trim() ? i.value.replace(/\s*$/, " ") : "") + text;
+        autosize(); i.focus();
+      } else toast("Didn't catch anything. Try again a bit closer to the mic.");
+    }
+  } catch (e) { toast(`Voice typing failed: ${e.message}`, 6000); }
+  setMic("idle");
+}
+function voiceCard() {
+  const c = el("div", "card"); c.id = "voiceCard";
+  if (V.ready) {
+    c.append(el("div", null, "Ready. Press the mic in the message box, talk, then press it again. It works in English and French and stays on this PC."));
+    return c;
+  }
+  c.append(el("div", null, "Voice typing needs a speech model (Whisper base) and its runtime, about 110 MB in all. They're downloaded once, then everything stays on this PC."));
+  const btn = el("button", "btn", "Download speech model");
+  const note = el("div", "small");
+  btn.onclick = async () => {
+    btn.disabled = true; btn.textContent = "Downloading…"; note.textContent = "This takes a minute. Seed Chat waits until it's done.";
+    try {
+      const r = await local("/api/voice/setup", { method: "POST" });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      V.ready = true;
+      c.replaceWith(voiceCard());
+    } catch (e) {
+      btn.disabled = false; btn.textContent = "Download speech model";
+      note.className = "err"; note.textContent = `Download stopped: ${e.message}. Press the button to try again.`;
+    }
+  };
+  c.append(btn, note);
+  return c;
+}
+
+/* ---------- updates (from github.com/AeonChiron/Seed-Chat) ---------- */
+// Only runs when you press Update. Chats, models and backups are never touched.
+S.version = "";
+async function loadVersion() {
+  try { S.version = (await (await local("/api/version")).json()).version || ""; } catch {}
+  $("updateBtn").title = S.version ? `Seed Chat ${S.version}. Check for updates` : "Check for updates";
+}
+async function waitForServer() {
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 750));
+    try { const r = await local("/api/ping", { signal: AbortSignal.timeout(1500) }); if (r.ok) return true; } catch {}
+  }
+  return false;
+}
+async function updateClick() {
+  const btn = $("updateBtn"), label = $("updateLabel");
+  if (btn.disabled) return;
+  if (!S.ready) { openSetup(); return; }
+  if (S.busy) { toast("Wait for the reply to finish, then update."); return; }
+  btn.disabled = true; label.textContent = "Checking…";
+  try {
+    const c = await (await local("/api/update/check", { method: "POST" })).json();
+    if (c.error) throw new Error(c.error);
+    if (!c.newer) { label.textContent = "Up to date"; toast(`You have the newest version, ${c.current}.`); setTimeout(() => { label.textContent = "Update"; }, 2500); btn.disabled = false; return; }
+    label.textContent = `Updating to ${c.latest}…`;
+    const a = await (await local("/api/update/apply", { method: "POST" })).json();
+    if (!a.ok) throw new Error(a.error || "the update didn't finish");
+    if (a.restart) { label.textContent = "Restarting…"; await waitForServer(); }
+    location.reload();
+  } catch (e) {
+    label.textContent = "Update"; btn.disabled = false;
+    toast(`Couldn't update: ${e.message}`, 7000);
+  }
+}
+// One small request to GitHub when the app starts, so the Update button can light up.
+async function checkUpdateQuietly() {
+  try {
+    const c = await (await local("/api/update/check", { method: "POST" })).json();
+    if (c.newer) { $("updateBtn").classList.add("has-update"); $("updateLabel").textContent = `Update to ${c.latest}`; }
+  } catch {}
+}
+function updateCard() {
+  const c = el("div", "card");
+  c.append(el("div", null, `Seed Chat ${S.version || "(unknown version)"}. Press Update in the top right corner to get the newest version from GitHub. Your chats and models stay as they are.`));
+  return c;
+}
+
+/* ---------- retry the last reply ---------- */
+async function retryLast() {
+  const chat = S.current;
+  if (!chat || S.busy) return;
+  const last = chat.messages.at(-1);
+  if (!last || last.role !== "assistant") return;
+  last._node?.remove();
+  chat.messages.pop();
+  const ai = { role: "assistant", content: "", thinking: "", model: S.model || last.model, done: false };
+  chat.messages.push(ai);
+  ai._node = msgNode(ai); $("threadInner").append(ai._node); scrollDown(true);
+  await runReply(chat, ai, S.think && !S.noThink[ai.model]);
+}
+
 /* ---------- start ---------- */
 async function init() {
   try { const r = await local("/api/ping", { signal: AbortSignal.timeout(3000) }); S.ready = r.ok; } catch { S.ready = false; }
@@ -500,7 +713,10 @@ async function init() {
   S.hw = await readHardware();
   await loadChats();
   await refreshOllama();
+  await loadVersion();
+  voiceReady();
   setHeroNote();
+  checkUpdateQuietly();
   if (!S.ollamaOn || !S.models.length) openSetup();
 }
 async function quit() {
@@ -520,6 +736,8 @@ $("send").onclick = send;
 $("newChat").onclick = newChat;
 $("openSetup").onclick = openSetup;
 $("quitApp").onclick = quit;
+$("micBtn").onclick = micClick;
+$("updateBtn").onclick = updateClick;
 $("closeSetup").onclick = () => { $("sheetBg").hidden = true; };
 $("sheetBg").addEventListener("click", (e) => { if (e.target === $("sheetBg")) $("sheetBg").hidden = true; });
 $("modelBtn").onclick = (e) => { e.stopPropagation(); $("modelMenu").hidden ? openModelMenu() : closeModelMenu(); };
@@ -528,8 +746,19 @@ $("stripSteps").onclick = () => { const last = S.current?.messages.at(-1); last?
 $("menuToggle").onclick = () => $("app").classList.toggle("side-open");
 document.addEventListener("click", (e) => { if (!$("modelMenu").hidden && !$("modelMenu").contains(e.target)) closeModelMenu(); });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { closeModelMenu(); $("sheetBg").hidden = true; $("app").classList.remove("side-open"); }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n" && !e.shiftKey) { e.preventDefault(); newChat(); }
+  const k = e.key.toLowerCase(), ctrl = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
+  if (e.key === "Escape") {
+    const open = !$("modelMenu").hidden || !$("sheetBg").hidden || $("app").classList.contains("side-open");
+    closeModelMenu(); $("sheetBg").hidden = true; $("app").classList.remove("side-open");
+    if (!open && S.busy) stop();
+    if (!open && V.state === "rec") V.rec.stop();
+    return;
+  }
+  if (ctrl && k === "n") { e.preventDefault(); newChat(); }
+  else if (ctrl && k === "m") { e.preventDefault(); micClick(); }
+  else if (ctrl && k === "k") { e.preventDefault(); openModelMenu(); }
+  else if (e.altKey && !e.ctrlKey && k === "r") { e.preventDefault(); retryLast(); }
+  else if (e.key === "/" && !/^(input|textarea)$/i.test(document.activeElement?.tagName || "")) { e.preventDefault(); $("input").focus(); }
 });
 
 /* ---------- boot ---------- */

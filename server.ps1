@@ -1,17 +1,36 @@
 # Seed Chat local server.
-# Serves SeedChat.html on http://localhost:8765 (this PC only), saves chats to data\chats.json,
-# reads hardware for the setup screen and can start Ollama. It never sends anything online.
-# Close this window to stop it.
+# Serves SeedChat.html on http://localhost:8765 (this PC only) and saves chats to data\chats.json.
+# It goes online only when you ask: to download the voice model, or to check for and install updates
+# from github.com/AeonChiron/Seed-Chat. Close this window to stop it.
+
+param([switch]$NoOpen)
 
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $port = 8765
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $page = Join-Path $root 'SeedChat.html'
 $dataDir = Join-Path $root 'data'
 $chatsFile = Join-Path $dataDir 'chats.json'
+$vendorDir = Join-Path $root 'vendor'
+$modelsDir = Join-Path $root 'models'
 $base = "http://localhost:$port/"
+$repo = 'AeonChiron/Seed-Chat'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $Host.UI.RawUI.WindowTitle = 'Seed Chat'
+
+# Whisper base (English, French and more), 8-bit. About 80 MB.
+$voiceRepo = 'onnx-community/whisper-base'
+$voiceFiles = @('config.json', 'generation_config.json', 'preprocessor_config.json', 'tokenizer.json',
+  'tokenizer_config.json', 'onnx/encoder_model_quantized.onnx', 'onnx/decoder_model_merged_quantized.onnx')
+$voiceDir = Join-Path $modelsDir 'whisper-base'
+# The speech libraries come from npm (pinned versions). Each must match the SHA-256 tested with Seed Chat.
+$vendorFiles = @(
+  @{ name = 'transformers.min.js'; url = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js'; sha = '8B5A3171F8876BAB2B1820A7D65EB87628E3D30BB5EA85B9DD398E76EB34DECB' },
+  @{ name = 'ort-wasm-simd-threaded.asyncify.mjs'; url = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort-wasm-simd-threaded.asyncify.mjs'; sha = '0966B6105CD936744498AA60DF7A22CBD47AF3374DBC64A9AB561C08A71E3611' },
+  @{ name = 'ort-wasm-simd-threaded.asyncify.wasm'; url = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort-wasm-simd-threaded.asyncify.wasm'; sha = '49871F5A4409519797E127440868A6D1923339D9185907F301A5B2A1D90AF082' }
+)
 
 function Open-Window {
   # Edge's app mode gives a clean window with no tabs or address bar.
@@ -20,23 +39,61 @@ function Open-Window {
   if ($edge) { Start-Process $edge "--app=$base" } else { Start-Process $base }
 }
 
+function Get-AppVersion {
+  $f = Join-Path $root 'version.txt'
+  if (Test-Path $f) { (Get-Content $f -Raw).Trim() } else { '0.0.0' }
+}
+
 New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
 $listener = New-Object System.Net.HttpListener
 $listener.Prefixes.Add($base)
-try { $listener.Start() } catch {
-  # Already running: just open the window.
-  Open-Window; exit
+$started = $false
+for ($i = 0; $i -lt 20 -and -not $started; $i++) {
+  try { $listener.Start(); $started = $true } catch {
+    if (-not $NoOpen) { Open-Window; exit }  # already running: just open the window
+    Start-Sleep -Milliseconds 500            # restarting after an update: wait for the old one to let go
+    $listener = New-Object System.Net.HttpListener; $listener.Prefixes.Add($base)
+  }
+}
+if (-not $started) { exit }
+
+function Add-Headers($res) {
+  $res.Headers['Cache-Control'] = 'no-store'
+  $res.Headers['X-Content-Type-Options'] = 'nosniff'
+  # Lets voice typing use several CPU threads.
+  $res.Headers['Cross-Origin-Opener-Policy'] = 'same-origin'
+  $res.Headers['Cross-Origin-Embedder-Policy'] = 'require-corp'
+  $res.Headers['Cross-Origin-Resource-Policy'] = 'same-origin'
 }
 
 function Send($res, [int]$code, [string]$type, [string]$text) {
   $bytes = $utf8.GetBytes($text)
   $res.StatusCode = $code
   $res.ContentType = $type
-  $res.Headers['Cache-Control'] = 'no-store'
-  $res.Headers['X-Content-Type-Options'] = 'nosniff'
+  Add-Headers $res
   $res.ContentLength64 = $bytes.Length
   $res.OutputStream.Write($bytes, 0, $bytes.Length)
   $res.Close()
+}
+
+function Send-Json($res, $obj) { Send $res 200 'application/json; charset=utf-8' ($obj | ConvertTo-Json -Compress -Depth 5) }
+
+function Send-File($res, [string]$baseDir, [string]$rel, [bool]$headOnly) {
+  $baseFull = [IO.Path]::GetFullPath($baseDir).TrimEnd('\') + '\'
+  $full = [IO.Path]::GetFullPath((Join-Path $baseDir ($rel -replace '/', '\')))
+  if (-not $full.StartsWith($baseFull, [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $full -PathType Leaf)) {
+    Send $res 404 'text/plain' 'Not found'; return
+  }
+  $types = @{ '.js' = 'text/javascript'; '.mjs' = 'text/javascript'; '.wasm' = 'application/wasm'; '.json' = 'application/json'; '.txt' = 'text/plain' }
+  $ext = [IO.Path]::GetExtension($full).ToLower()
+  $res.StatusCode = 200
+  $res.ContentType = if ($types.ContainsKey($ext)) { $types[$ext] } else { 'application/octet-stream' }
+  Add-Headers $res
+  $fs = [IO.File]::OpenRead($full)
+  try {
+    $res.ContentLength64 = $fs.Length
+    if (-not $headOnly) { $fs.CopyTo($res.OutputStream) }
+  } finally { $fs.Close(); $res.Close() }
 }
 
 function Get-Hardware {
@@ -73,12 +130,73 @@ function Start-Ollama {
   return $true
 }
 
+function Test-Voice {
+  foreach ($v in $vendorFiles) { if (-not (Test-Path (Join-Path $vendorDir $v.name))) { return $false } }
+  foreach ($f in $voiceFiles) { if (-not (Test-Path (Join-Path $voiceDir ($f -replace '/', '\')))) { return $false } }
+  return $true
+}
+
+function Install-Voice {
+  New-Item -ItemType Directory -Force -Path (Join-Path $voiceDir 'onnx') | Out-Null
+  New-Item -ItemType Directory -Force -Path $vendorDir | Out-Null
+  $wc = New-Object Net.WebClient
+  foreach ($v in $vendorFiles) {
+    $dest = Join-Path $vendorDir $v.name
+    if ((Test-Path $dest) -and (Get-FileHash $dest -Algorithm SHA256).Hash -eq $v.sha) { continue }
+    $tmp = "$dest.part"
+    $wc.DownloadFile($v.url, $tmp)
+    $got = (Get-FileHash $tmp -Algorithm SHA256).Hash
+    if ($got -ne $v.sha) { Remove-Item -Force $tmp; throw "$($v.name) didn't match the version Seed Chat was tested with" }
+    Move-Item -Force $tmp $dest
+  }
+  foreach ($f in $voiceFiles) {
+    $dest = Join-Path $voiceDir ($f -replace '/', '\')
+    if (Test-Path $dest) { continue }
+    $tmp = "$dest.part"
+    $wc.DownloadFile("https://huggingface.co/$voiceRepo/resolve/main/$f", $tmp)
+    Move-Item -Force $tmp $dest
+  }
+}
+
+function Get-LatestVersion {
+  $wc = New-Object Net.WebClient
+  $wc.Headers['Cache-Control'] = 'no-cache'
+  ($wc.DownloadString("https://raw.githubusercontent.com/$repo/main/version.txt")).Trim()
+}
+
+function Test-Newer([string]$latest, [string]$current) {
+  try { return ([version]$latest) -gt ([version]$current) } catch { return $latest -ne $current }
+}
+
+# Download the newest version, back up the current files, copy the new ones in.
+# data\ (chats), models\ and backup\ are never touched. Returns $true if server.ps1 changed.
+function Install-Update {
+  $tmpZip = Join-Path $env:TEMP 'seedchat-update.zip'
+  $tmpDir = Join-Path $env:TEMP 'seedchat-update'
+  (New-Object Net.WebClient).DownloadFile("https://codeload.github.com/$repo/zip/refs/heads/main", $tmpZip)
+  if (Test-Path $tmpDir) { Remove-Item -Recurse -Force $tmpDir }
+  Expand-Archive -Path $tmpZip -DestinationPath $tmpDir -Force
+  $src = Get-ChildItem $tmpDir -Directory | Select-Object -First 1
+  if (-not $src -or -not (Test-Path (Join-Path $src.FullName 'SeedChat.html')) -or -not (Test-Path (Join-Path $src.FullName 'server.ps1'))) {
+    throw 'the download from GitHub was missing app files'
+  }
+  $backup = Join-Path $root ('backup\' + (Get-AppVersion))
+  & robocopy $root $backup /E /XD (Join-Path $root 'data') (Join-Path $root 'models') (Join-Path $root 'backup') /NFL /NDL /NJH /NJS /NP | Out-Null
+  if ($LASTEXITCODE -ge 8) { throw "couldn't back up the current version (robocopy $LASTEXITCODE)" }
+  $oldHash = (Get-FileHash (Join-Path $root 'server.ps1')).Hash
+  & robocopy $src.FullName $root /E /XD data models backup /NFL /NDL /NJH /NJS /NP | Out-Null
+  if ($LASTEXITCODE -ge 8) { throw "couldn't copy the new files (robocopy $LASTEXITCODE). Your previous version is in $backup" }
+  Remove-Item -Recurse -Force $tmpDir, $tmpZip -ErrorAction SilentlyContinue
+  return ((Get-FileHash (Join-Path $root 'server.ps1')).Hash -ne $oldHash)
+}
+
 Write-Host ''
-Write-Host '  Seed Chat is running on this PC only.'
+Write-Host "  Seed Chat $(Get-AppVersion) is running on this PC only."
 Write-Host '  Close this window to stop it.'
 Write-Host ''
-Open-Window
+if (-not $NoOpen) { Open-Window }
 
+$restart = $false
 while ($listener.IsListening) {
   try { $ctx = $listener.GetContext() } catch { break }
   $req = $ctx.Request; $res = $ctx.Response
@@ -88,13 +206,17 @@ while ($listener.IsListening) {
     if ($hostHdr -ne "localhost:$port" -and $hostHdr -ne "127.0.0.1:$port") { Send $res 403 'text/plain' 'Forbidden'; continue }
     $origin = $req.Headers['Origin']
     if ($origin -and $origin -ne "http://localhost:$port" -and $origin -ne "http://127.0.0.1:$port") { Send $res 403 'text/plain' 'Forbidden'; continue }
-    $path = $req.Url.AbsolutePath
-    $isApi = $path.StartsWith('/api/')
-    if ($isApi -and $req.Headers['X-Seed'] -ne '1') { Send $res 403 'text/plain' 'Forbidden'; continue }
+    $path = [Uri]::UnescapeDataString($req.Url.AbsolutePath)
+    $method = $req.HttpMethod
+    if ($path.StartsWith('/api/') -and $req.Headers['X-Seed'] -ne '1') { Send $res 403 'text/plain' 'Forbidden'; continue }
 
-    switch ("$($req.HttpMethod) $path") {
+    if (($method -eq 'GET' -or $method -eq 'HEAD') -and $path.StartsWith('/vendor/')) { Send-File $res $vendorDir $path.Substring(8) ($method -eq 'HEAD'); continue }
+    if (($method -eq 'GET' -or $method -eq 'HEAD') -and $path.StartsWith('/models/')) { Send-File $res $modelsDir $path.Substring(8) ($method -eq 'HEAD'); continue }
+
+    switch ("$method $path") {
       'GET /' { Send $res 200 'text/html; charset=utf-8' ([IO.File]::ReadAllText($page, $utf8)) }
       'GET /api/ping' { Send $res 200 'application/json' '{"ok":true}' }
+      'GET /api/version' { Send-Json $res @{ version = (Get-AppVersion) } }
       'GET /api/chats' {
         $t = if (Test-Path $chatsFile) { [IO.File]::ReadAllText($chatsFile, $utf8) } else { '[]' }
         Send $res 200 'application/json; charset=utf-8' $t
@@ -109,9 +231,23 @@ while ($listener.IsListening) {
         Send $res 200 'application/json' '{"ok":true}'
       }
       'GET /api/hw' { Send $res 200 'application/json; charset=utf-8' (Get-Hardware) }
-      'POST /api/start-ollama' {
-        $ok = Start-Ollama
-        Send $res 200 'application/json' ("{`"ok`":" + $ok.ToString().ToLower() + "}")
+      'POST /api/start-ollama' { Send-Json $res @{ ok = (Start-Ollama) } }
+      'GET /api/voice' { Send-Json $res @{ ready = (Test-Voice) } }
+      'POST /api/voice/setup' {
+        try { Install-Voice; Send-Json $res @{ ok = $true } } catch { Send-Json $res @{ ok = $false; error = $_.Exception.Message } }
+      }
+      'POST /api/update/check' {
+        try {
+          $cur = Get-AppVersion; $latest = Get-LatestVersion
+          Send-Json $res @{ current = $cur; latest = $latest; newer = (Test-Newer $latest $cur) }
+        } catch { Send-Json $res @{ error = "couldn't reach GitHub ($($_.Exception.Message))" } }
+      }
+      'POST /api/update/apply' {
+        try {
+          $changed = Install-Update
+          Send-Json $res @{ ok = $true; version = (Get-AppVersion); restart = $changed }
+          if ($changed) { $restart = $true; $listener.Stop() }
+        } catch { Send-Json $res @{ ok = $false; error = $_.Exception.Message } }
       }
       'POST /api/quit' { Send $res 200 'application/json' '{"ok":true}'; $listener.Stop() }
       default { Send $res 404 'text/plain' 'Not found' }
@@ -119,4 +255,10 @@ while ($listener.IsListening) {
   } catch {
     try { Send $res 500 'text/plain' $_.Exception.Message } catch {}
   }
+}
+
+$listener.Close()
+if ($restart) {
+  # server.ps1 itself was updated: start the new one. The app window stays open and reconnects.
+  Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $root 'server.ps1')`"", '-NoOpen') -WindowStyle Minimized
 }

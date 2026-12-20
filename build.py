@@ -28,9 +28,11 @@ rep('<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-varia
 rep('<script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js"></script>\n', "")
 rep('<script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js"></script>\n', "")
 
-csp = ("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; "
-       "style-src 'unsafe-inline'; font-src data:; img-src data:; connect-src 'self' http://127.0.0.1:11434; "
-       "base-uri 'none'; form-action 'none'\">\n")
+# 'self' + 'wasm-unsafe-eval' + blob: workers are for voice typing (Whisper runs in the page).
+csp = ("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
+       "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self' blob:; "
+       "style-src 'unsafe-inline'; font-src data:; img-src data:; media-src blob:; "
+       "connect-src 'self' http://127.0.0.1:11434; base-uri 'none'; form-action 'none'\">\n")
 
 
 def b64(name):
