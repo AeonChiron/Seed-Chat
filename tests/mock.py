@@ -67,7 +67,7 @@ class Ol(BaseHTTPRequestHandler):
         if self.path=="/api/chat":
             open("lastchat.json","w").write(json.dumps(body))
             if body.get("think"):
-                for t in ["The user", " says hi.", " Reply warmly."]: w({"message":{"role":"assistant","content":"","thinking":t},"done":False}); time.sleep(.15)
+                for t in ["The user", " says hi.", " I should reply warmly", " and show a code sample."]: w({"message":{"role":"assistant","content":"","thinking":t},"done":False}); time.sleep(.5)
             for t in ["Hey Seed! ", "Here's a list:\n\n", "- **one**\n- two\n\n", "```js\nconsole.log(1)\n```\n", "<img src=x onerror=alert(1)><script>alert(2)</script>[bad](javascript:alert(3))"]:
                 w({"message":{"role":"assistant","content":t},"done":False}); time.sleep(.15)
             w({"message":{"role":"assistant","content":""},"done":True,"eval_count":120,"eval_duration":3000000000})

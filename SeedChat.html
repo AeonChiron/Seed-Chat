@@ -106,12 +106,12 @@ body{
 }
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 button:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
-.app{display:grid;grid-template-columns:16.75rem 1fr;height:100vh}
+.app{display:grid;grid-template-columns:16.75rem 1fr;height:100vh;height:100dvh}
 
 /* sidebar */
 .side{
   display:flex;flex-direction:column;gap:0.875rem;padding:1.125rem 0.875rem 0.875rem;
-  border-right:1px solid var(--line);background:rgba(10,11,16,.75);position:relative;z-index:2;min-height:0
+  border-right:1px solid var(--line);background:rgba(10,11,16,.75);position:relative;z-index:2;min-height:0;overflow:hidden
 }
 .brand{display:flex;align-items:center;gap:0.625rem;padding:2px 0.375rem 0.375rem;font-weight:600;letter-spacing:-.01em}
 .orb{width:1.375rem;height:1.375rem;border-radius:50%;
@@ -135,7 +135,7 @@ button:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid va
 .chat-item .x{width:1.75rem;height:1.75rem;border-radius:0.5rem;opacity:0;display:grid;place-items:center;color:var(--dim)}
 .chat-item:hover .x,.chat-item .x:focus-visible{opacity:1}
 .chat-item .x:hover{color:var(--bad);background:rgba(255,122,138,.1)}
-.foot{border-top:1px solid var(--line);padding-top:0.75rem;display:flex;flex-direction:column;gap:0.5rem}
+.foot{border-top:1px solid var(--line);padding-top:0.625rem;display:flex;flex-direction:column;gap:0.125rem;flex:none}
 .status{display:flex;align-items:center;gap:0.5rem;font-size:0.8125rem;color:var(--muted);padding:0 0.375rem}
 .dot{width:0.4375rem;height:0.4375rem;border-radius:50%;background:var(--dim)}
 .dot.ok{background:var(--ok);box-shadow:0 0 0.5rem var(--ok)}
@@ -166,29 +166,62 @@ button:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid va
 
 .menu-toggle{display:none;position:absolute;top:0.875rem;left:0.875rem;z-index:3;width:2.375rem;height:2.375rem;border-radius:0.75rem;border:1px solid var(--line-2);background:var(--glass)}
 
-.hero{position:relative;z-index:1;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:1.5rem;gap:2.125rem}
+.hero{position:relative;z-index:1;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:1.5rem;gap:1rem}
 .hero h1{margin:0;font-weight:500;font-size:clamp(2.25rem,4.6vw,4.5rem);line-height:1.04;letter-spacing:-.035em;text-align:center;max-width:14ch;
   background:linear-gradient(180deg,#fff 40%,#dfe2ee);-webkit-background-clip:text;background-clip:text;color:transparent}
-.hero-slot,.dock-slot{width:min(45rem,100%)}
+.dock-slot{width:min(48rem,100%)}
 .hero-note{min-height:1.375rem;color:var(--muted);font-size:0.875rem;text-align:center;max-width:32.5rem}
 .hero-note button{color:var(--text);text-decoration:underline;text-underline-offset:0.1875rem}
 .main.chatting .hero{display:none}
 
 .thread{position:relative;z-index:1;flex:1;overflow:auto;display:none;padding:2.5rem 1.5rem 1.5rem}
 .main.chatting .thread{display:block}
-.thread-inner{max-width:46.25rem;margin:0 auto;display:flex;flex-direction:column;gap:1.625rem}
-.dock{position:relative;z-index:1;display:none;justify-content:center;padding:0 1.5rem 1.375rem}
-.main.chatting .dock{display:flex}
+.thread-inner{max-width:48rem;margin:0 auto;display:flex;flex-direction:column;gap:2rem;padding-bottom:1rem}
+.dock{position:relative;z-index:1;display:flex;justify-content:center;padding:0 1.5rem 1.375rem}
 
 /* messages */
-.msg-user{align-self:flex-end;max-width:82%;background:var(--glass-2);border:1px solid var(--line);
-  border-radius:1.25rem 1.25rem 0.375rem 1.25rem;padding:0.6875rem 1rem;white-space:pre-wrap;word-wrap:break-word}
-.msg-ai{display:flex;flex-direction:column;gap:0.5rem}
-.steps-toggle{align-self:flex-start;display:flex;align-items:center;gap:0.5rem;color:var(--muted);font-size:0.8438rem;padding:0.25rem 0}
+.u-row{align-self:flex-end;max-width:80%;display:flex;flex-direction:column;align-items:flex-end;gap:0.375rem}
+.msg-user{background:linear-gradient(180deg,rgba(124,107,255,.22),rgba(63,124,255,.16));border:1px solid rgba(140,130,255,.28);
+  border-radius:1.375rem 1.375rem 0.5rem 1.375rem;padding:0.75rem 1.125rem;white-space:pre-wrap;word-wrap:break-word;line-height:1.55;
+  box-shadow:0 10px 30px -18px rgba(90,80,255,.6)}
+.u-actions{display:flex;gap:0.75rem;opacity:0;transition:opacity .15s;font-size:0.8125rem}
+.u-row:hover .u-actions,.u-row:focus-within .u-actions{opacity:1}
+.u-actions button{color:var(--dim)}.u-actions button:hover{color:var(--text)}
+.msg-ai{display:grid;grid-template-columns:2.25rem minmax(0,1fr);gap:0.875rem;align-items:start}
+.ai-avatar{width:2.25rem;height:2.25rem;border-radius:50%;margin-top:0.0625rem;
+  background:radial-gradient(circle at 35% 30%,#fff 0 7%,transparent 8%),radial-gradient(circle at 40% 40%,var(--violet),var(--blue) 60%,#1b2a6b);
+  box-shadow:0 0 0 1px rgba(255,255,255,.08),0 0 18px rgba(124,107,255,.35)}
+@media (prefers-reduced-motion:no-preference){.msg-ai.streaming .ai-avatar{animation:breathe 1.8s ease-in-out infinite}}
+@keyframes breathe{50%{box-shadow:0 0 0 1px rgba(255,255,255,.12),0 0 30px rgba(124,107,255,.75)}}
+.ai-col{display:flex;flex-direction:column;gap:0.5rem;min-width:0}
+.ai-head{display:flex;align-items:baseline;gap:0.625rem;height:2.25rem;align-items:center}
+.ai-name{font-weight:620;letter-spacing:-.005em}
+.ai-state{color:var(--muted);font-size:0.875rem}
+.ai-live{display:flex;flex-direction:column;align-items:flex-start;gap:0.25rem;text-align:left;padding:0.75rem 1rem;border-radius:1rem;
+  background:linear-gradient(90deg,rgba(63,124,255,.08),rgba(124,107,255,.12));border:1px solid rgba(120,140,255,.22);max-width:100%}
+.ai-live[hidden],.dots[hidden],.body[hidden]{display:none}
+.ai-live-label{font-weight:600;font-size:0.9375rem;background:linear-gradient(90deg,#9fb6ff 0%,#fff 50%,#9fb6ff 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent}
+@media (prefers-reduced-motion:no-preference){.ai-live-label{animation:shine 1.8s linear infinite}}
+.ai-live-prev{color:var(--muted);font-size:0.875rem;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.dots{display:flex;gap:0.375rem;padding:0.75rem 0}
+.dots i{width:0.5rem;height:0.5rem;border-radius:50%;background:#9aa3c7;opacity:.35}
+@media (prefers-reduced-motion:no-preference){.dots i{animation:dot 1.2s ease-in-out infinite}.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}}
+@keyframes dot{40%{opacity:1;transform:translateY(-0.1875rem)}}
+@media (prefers-reduced-motion:no-preference){.msg-in{animation:msgin .28s ease-out}}
+@keyframes msgin{from{opacity:0;transform:translateY(0.375rem)}}
+.meta-info{margin-left:auto}
+.edit-chip{display:flex;align-items:center;justify-content:space-between;gap:0.75rem;margin:0.75rem 1.375rem 0;padding:0.5rem 0.875rem;border-radius:0.75rem;
+  background:rgba(124,107,255,.14);border:1px solid rgba(124,107,255,.35);font-size:0.875rem;color:#d9d4ff}
+.edit-chip[hidden]{display:none}
+.edit-chip button{color:#fff;font-weight:600}
+.steps-toggle{align-self:flex-start;display:flex;align-items:center;gap:0.5rem;color:var(--muted);font-size:0.875rem;padding:0.25rem 0.75rem;border-radius:999px;border:1px solid var(--line)}
+.steps-toggle[hidden]{display:none}
+.steps-toggle::after{content:"";width:0.4rem;height:0.4rem;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg) translateY(-0.1rem);margin-left:0.125rem}
+.msg-ai.open .steps-toggle::after{transform:rotate(-135deg) translateY(-0.05rem)}
 .steps-toggle:hover{color:var(--text)}
 .steps{display:none;border-left:2px solid rgba(124,107,255,.45);padding:2px 0 2px 0.875rem;color:var(--muted);font-size:0.8438rem;white-space:pre-wrap;max-height:20rem;overflow:auto}
 .msg-ai.open .steps{display:block}
-.meta{display:flex;align-items:center;gap:0.875rem;color:var(--dim);font-size:0.7812rem;min-height:1.25rem}
+.meta{display:flex;align-items:center;gap:1rem;color:var(--dim);font-size:0.8125rem;min-height:1.25rem}
 .meta button{color:var(--dim)}
 .meta button:hover{color:var(--text)}
 .err{color:var(--bad);font-size:0.875rem;white-space:pre-wrap}
@@ -205,11 +238,11 @@ button:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid va
 .composer textarea{display:block;width:100%;resize:none;border:0;outline:0;background:transparent;color:var(--text);
   font:1.0625rem/1.55 var(--font);padding:1.25rem 1.375rem 0.5rem;min-height:4rem;max-height:15rem}
 .composer textarea::placeholder{color:var(--dim)}
-.hero .composer textarea{min-height:6rem}
+.hero-sub{margin:0;color:var(--muted);font-size:1.0625rem;text-align:center}
 .strip{display:none;align-items:center;justify-content:space-between;gap:0.75rem;margin:0.25rem 0 0;padding:0.5625rem 1.375rem;
   background:linear-gradient(90deg,rgba(63,124,255,.08),rgba(63,124,255,.38));
   border-top:1px solid rgba(120,160,255,.25);font-size:0.8438rem;color:#cfdcff}
-.main.busy .strip{display:flex}
+.main.busy .strip{display:none}
 .strip-label{background:linear-gradient(90deg,#9fb6ff 0%,#fff 50%,#9fb6ff 100%);background-size:200% 100%;
   -webkit-background-clip:text;background-clip:text;color:transparent}
 @media (prefers-reduced-motion:no-preference){.strip-label{animation:shine 1.8s linear infinite}}
@@ -364,8 +397,14 @@ a{color:#a9bcff}
 
     <section class="hero" id="hero">
       <h1>What are we working on, Seed?</h1>
-      <div class="hero-slot" id="heroSlot">
+      <p class="hero-sub">Private, on your PC. Ask anything, or press the mic and talk.</p>
+      <p class="hero-note" id="heroNote"></p>
+    </section>
+
+    <section class="thread" id="thread"><div class="thread-inner" id="threadInner"></div></section>
+    <div class="dock"><div class="dock-slot" id="dockSlot">
         <div class="composer" id="composer">
+          <div class="edit-chip" id="editChip" hidden><span>Editing your message. Sending replaces it and everything after it.</span><button id="editCancel">Cancel</button></div>
           <textarea id="input" rows="1" placeholder="Ask anything" aria-label="Message"></textarea>
           <div class="strip" id="strip">
             <span class="strip-label" id="stripLabel">Thinking</span>
@@ -390,12 +429,7 @@ a{color:#a9bcff}
             </button>
           </div>
         </div>
-      </div>
-      <p class="hero-note" id="heroNote"></p>
-    </section>
-
-    <section class="thread" id="thread"><div class="thread-inner" id="threadInner"></div></section>
-    <div class="dock"><div class="dock-slot" id="dockSlot"></div></div>
+      </div></div>
   </main>
 </div>
 
@@ -555,7 +589,11 @@ h1{font-size:1.3em}h2{font-size:1.15em}h3{font-size:1.02em}ul,ol{margin:0 0 .8em
 code{font-family:"Cascadia Code",Consolas,monospace;font-size:.88em;background:rgba(255,255,255,.07);padding:.1em .35em;border-radius:0.375rem}
 pre{background:rgba(8,9,14,.85);border:1px solid rgba(255,255,255,.08);border-radius:0.875rem;padding:0.875rem 1rem;overflow:auto;margin:0 0 .8em}
 pre code{background:none;padding:0;font-size:.86em}a{color:#a9bcff}blockquote{margin:0 0 .8em;padding-left:0.75rem;border-left:2px solid rgba(255,255,255,.15);color:#a6abbd}
-table{border-collapse:collapse;margin:0 0 .8em}td,th{border:1px solid rgba(255,255,255,.1);padding:0.375rem 0.625rem;text-align:left}hr{border:0;border-top:1px solid rgba(255,255,255,.1)}`;
+table{border-collapse:collapse;margin:0 0 .8em}td,th{border:1px solid rgba(255,255,255,.1);padding:0.375rem 0.625rem;text-align:left}hr{border:0;border-top:1px solid rgba(255,255,255,.1)}
+.code{position:relative;margin:0 0 .8em}.code pre{margin:0;padding-top:2.25rem}
+.code .bar{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:0.375rem 0.5rem 0 1rem;font-size:.78rem;color:#8b91a4}
+.code button{font:600 .78rem/1 inherit;font-family:inherit;color:#c9cddb;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);border-radius:999px;padding:.35rem .7rem;cursor:pointer}
+.code button:hover{background:rgba(255,255,255,.14);color:#fff}`;
 function setMarkdown(host, text) {
   const root = host.shadowRoot || host.attachShadow({ mode: "open" });
   if (!purifyOk) { root.textContent = text; return; }
@@ -564,12 +602,22 @@ function setMarkdown(host, text) {
     FORBID_ATTR: ["style", "color", "bgcolor"],
   });
   root.innerHTML = `<style>${MD_CSS}</style>` + html;
+  // A Copy button on every code block (added after cleaning, so it isn't model content).
+  for (const pre of root.querySelectorAll("pre")) {
+    const wrap = document.createElement("div"); wrap.className = "code";
+    const bar = document.createElement("div"); bar.className = "bar";
+    const lang = (pre.querySelector("code")?.className.match(/language-([\w+-]+)/) || [])[1] || "code";
+    const name = document.createElement("span"); name.textContent = lang;
+    const cp = document.createElement("button"); cp.textContent = "Copy";
+    cp.onclick = () => navigator.clipboard.writeText(pre.innerText).then(() => { cp.textContent = "Copied"; setTimeout(() => (cp.textContent = "Copy"), 1400); }).catch(() => {});
+    bar.append(name, cp); pre.replaceWith(wrap); wrap.append(bar, pre);
+  }
 }
 
 function renderStatus() {
   const dot = $("statusDot"), t = $("statusText");
   dot.className = "dot";
-  if (!S.ready) { dot.classList.add("bad"); t.textContent = "Start it with Start Seed Chat.bat"; return; }
+  if (!S.ready) { dot.classList.add("bad"); t.textContent = "Seed Chat's helper isn't running"; return; }
   if (!S.ollamaPath) { dot.classList.add("bad"); t.textContent = "Ollama isn't installed"; return; }
   if (!S.ollamaOn) { dot.classList.add("bad"); t.textContent = "Ollama isn't running"; return; }
   dot.classList.add("ok"); t.textContent = `Ollama is running`;
@@ -604,32 +652,60 @@ function renderList() {
 }
 
 function msgNode(m) {
-  if (m.role === "user") { const n = el("div", "msg-user", m.content); return n; }
-  const wrap = el("div", "msg-ai");
-  const toggle = el("button", "steps-toggle"); toggle.hidden = !m.thinking;
-  const steps = el("div", "steps", m.thinking || "");
+  if (m.role === "user") {
+    const row = el("div", "u-row msg-in");
+    const bubble = el("div", "msg-user", m.content);
+    const acts = el("div", "u-actions");
+    const cp = el("button", null, "Copy");
+    cp.onclick = () => navigator.clipboard.writeText(m.content).then(() => { cp.textContent = "Copied"; setTimeout(() => (cp.textContent = "Copy"), 1400); }).catch(() => {});
+    const ed = el("button", null, "Edit"); ed.title = "Change this message and ask again";
+    ed.onclick = () => startEdit(m);
+    acts.append(cp, ed); row.append(bubble, acts);
+    return row;
+  }
+  const wrap = el("div", "msg-ai msg-in");
+  const avatar = el("div", "ai-avatar"); avatar.setAttribute("aria-hidden", "true");
+  const col = el("div", "ai-col");
+  const head = el("div", "ai-head");
+  const who = el("span", "ai-name", m.model ? tinyName(m.model) : "Model");
+  const state = el("span", "ai-state");
+  head.append(who, state);
+  const live = el("button", "ai-live");
+  const liveLabel = el("span", "ai-live-label", "Thinking");
+  const livePrev = el("span", "ai-live-prev");
+  live.append(liveLabel, livePrev);
+  live.onclick = () => wrap.classList.toggle("open");
+  const dots = el("div", "dots"); dots.append(el("i"), el("i"), el("i")); dots.setAttribute("aria-label", "Waiting for the reply");
+  const toggle = el("button", "steps-toggle");
   toggle.onclick = () => wrap.classList.toggle("open");
+  const steps = el("div", "steps", m.thinking || "");
   const body = el("div", "body");
   const meta = el("div", "meta");
-  wrap.append(toggle, steps, body, meta);
-  wrap._parts = { toggle, steps, body, meta };
+  col.append(head, live, dots, toggle, steps, body, meta);
+  wrap.append(avatar, col);
+  wrap._parts = { state, live, livePrev, dots, toggle, steps, body, meta };
   updateAi(wrap, m);
   return wrap;
 }
 function updateAi(wrap, m) {
-  const { toggle, steps, body, meta } = wrap._parts;
+  const { state, live, livePrev, dots, toggle, steps, body, meta } = wrap._parts;
+  const streaming = !m.done && !m.error;
+  wrap.classList.toggle("streaming", streaming);
+  const thinkingNow = streaming && m.thinking && !m.content;
+  live.hidden = !thinkingNow;
+  dots.hidden = !(streaming && !m.thinking && !m.content);
+  state.textContent = streaming ? (m.content ? "writing" : m.thinking ? "thinking" : "") : "";
+  if (thinkingNow) livePrev.textContent = m.thinking.slice(-220).replace(/\s+/g, " ").trim();
+  toggle.hidden = !m.thinking || thinkingNow;
   if (m.thinking) {
-    toggle.hidden = false;
-    toggle.textContent = m.thinkSecs != null ? `Thought for ${m.thinkSecs}s. See steps` : "Thinking. See steps";
+    toggle.textContent = m.thinkSecs != null ? `Thought for ${m.thinkSecs}s` : "Thinking";
     steps.textContent = m.thinking;
   }
-  if (m.error) { body.className = "err"; body.textContent = m.error; }
+  body.hidden = !m.content && !m.error;
+  if (m.error) { body.className = "body err"; body.textContent = m.error; }
   else setMarkdown(body, m.content);
   meta.replaceChildren();
   if (m.done && !m.error) {
-    if (m.stopped) meta.append(el("span", null, "Stopped"));
-    if (m.tps) meta.append(el("span", null, `${m.tps} tokens/s`));
-    if (m.model) meta.append(el("span", null, pillName(m.model)));
     if (m.content) {
       const cp = el("button", null, "Copy");
       cp.onclick = () => navigator.clipboard.writeText(m.content).then(() => { cp.textContent = "Copied"; setTimeout(() => (cp.textContent = "Copy"), 1400); }).catch(() => {});
@@ -640,16 +716,32 @@ function updateAi(wrap, m) {
         meta.append(say);
       }
     }
-  }
-  if (m.done && !m.error && S.current) {
-    const br = el("button", null, "Side chat"); br.title = "Continue from here in a new chat. This chat stays as it is.";
-    br.onclick = () => branchFrom(m); meta.append(br);
+    if (S.current) {
+      const br = el("button", null, "Side chat"); br.title = "Continue from here in a new chat. This chat stays as it is.";
+      br.onclick = () => branchFrom(m); meta.append(br);
+    }
   }
   if (m.done && S.current && S.current.messages.at(-1) === m) {
     const again = el("button", null, "Retry"); again.title = "Ask again (Alt+R)";
     again.onclick = retryLast; meta.append(again);
   }
+  if (m.done && !m.error) {
+    const info = el("span", "meta-info");
+    info.textContent = [m.stopped ? "Stopped" : "", m.tps ? `${m.tps} tokens/s` : ""].filter(Boolean).join("   ");
+    if (info.textContent) meta.append(info);
+  }
 }
+
+/* ---------- edit a message you sent ---------- */
+function startEdit(m) {
+  if (S.busy || !S.current) return;
+  const i = S.current.messages.indexOf(m);
+  if (i < 0) return;
+  S.editIndex = i;
+  const input = $("input"); input.value = m.content; autosize(); input.focus();
+  $("editChip").hidden = false;
+}
+function cancelEdit() { S.editIndex = null; $("editChip").hidden = true; }
 function renderThread() {
   const inner = $("threadInner"); inner.replaceChildren();
   if (!S.current) return;
@@ -661,21 +753,12 @@ function scrollDown(force) {
   if (force || t.scrollHeight - t.scrollTop - t.clientHeight < 160) t.scrollTop = t.scrollHeight;
 }
 
-/* composer placement with one glide */
+/* The message box always stays at the bottom; only the greeting and the chat swap above it. */
 function placeComposer(chatting) {
-  const comp = $("composer"), target = chatting ? $("dockSlot") : $("heroSlot");
-  const main = $("main");
-  if (comp.parentElement === target) { main.classList.toggle("chatting", chatting); return; }
-  const first = comp.getBoundingClientRect();
-  main.classList.toggle("chatting", chatting);
-  target.append(comp);
-  const last = comp.getBoundingClientRect();
-  if (!reduced && first.width) {
-    comp.animate([{ transform: `translate(${first.left - last.left}px,${first.top - last.top}px)` }, { transform: "none" }],
-      { duration: 560, easing: "cubic-bezier(.2,.8,.2,1)" });
-  }
+  const comp = $("composer");
+  if (comp.parentElement !== $("dockSlot")) $("dockSlot").append(comp);
+  $("main").classList.toggle("chatting", chatting);
 }
-
 function openChat(id) {
   if (S.busy) return;
   S.current = S.chats.find((c) => c.id === id) || null;
@@ -710,6 +793,12 @@ async function send() {
     placeComposer(true); renderThread();
   }
   const chat = S.current;
+  if (S.editIndex != null && chat.messages[S.editIndex]) {
+    for (const m of chat.messages.slice(S.editIndex)) m._node?.remove();
+    chat.messages.length = S.editIndex;
+    if (S.editIndex === 0) chat.title = text.slice(0, 48);
+  }
+  cancelEdit();
   const user = { role: "user", content: text };
   const ai = { role: "assistant", content: "", thinking: "", model: S.model, done: false };
   chat.messages.push(user, ai); chat.updated = Date.now();
@@ -1294,6 +1383,7 @@ $("openSetup").onclick = openSetup;
 $("openModels").onclick = openModels;
 $("quitApp").onclick = quit;
 $("micBtn").onclick = micClick;
+$("editCancel").onclick = () => { cancelEdit(); $("input").value = ""; autosize(); };
 $("updateBtn").onclick = updateClick;
 $("closeSetup").onclick = () => { $("sheetBg").hidden = true; };
 $("sheetBg").addEventListener("click", (e) => { if (e.target === $("sheetBg")) $("sheetBg").hidden = true; });
@@ -1304,6 +1394,7 @@ $("menuToggle").onclick = () => $("app").classList.toggle("side-open");
 document.addEventListener("click", (e) => { if (!$("modelMenu").hidden && !$("modelMenu").contains(e.target)) closeModelMenu(); });
 document.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase(), ctrl = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
+  if (e.key === "Escape" && S.editIndex != null && $("sheetBg").hidden && $("modelMenu").hidden) { cancelEdit(); $("input").value = ""; autosize(); return; }
   if (e.key === "Escape") {
     const open = !$("modelMenu").hidden || !$("sheetBg").hidden || $("app").classList.contains("side-open");
     closeModelMenu(); $("sheetBg").hidden = true; $("app").classList.remove("side-open");

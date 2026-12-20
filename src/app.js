@@ -132,7 +132,11 @@ h1{font-size:1.3em}h2{font-size:1.15em}h3{font-size:1.02em}ul,ol{margin:0 0 .8em
 code{font-family:"Cascadia Code",Consolas,monospace;font-size:.88em;background:rgba(255,255,255,.07);padding:.1em .35em;border-radius:0.375rem}
 pre{background:rgba(8,9,14,.85);border:1px solid rgba(255,255,255,.08);border-radius:0.875rem;padding:0.875rem 1rem;overflow:auto;margin:0 0 .8em}
 pre code{background:none;padding:0;font-size:.86em}a{color:#a9bcff}blockquote{margin:0 0 .8em;padding-left:0.75rem;border-left:2px solid rgba(255,255,255,.15);color:#a6abbd}
-table{border-collapse:collapse;margin:0 0 .8em}td,th{border:1px solid rgba(255,255,255,.1);padding:0.375rem 0.625rem;text-align:left}hr{border:0;border-top:1px solid rgba(255,255,255,.1)}`;
+table{border-collapse:collapse;margin:0 0 .8em}td,th{border:1px solid rgba(255,255,255,.1);padding:0.375rem 0.625rem;text-align:left}hr{border:0;border-top:1px solid rgba(255,255,255,.1)}
+.code{position:relative;margin:0 0 .8em}.code pre{margin:0;padding-top:2.25rem}
+.code .bar{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:0.375rem 0.5rem 0 1rem;font-size:.78rem;color:#8b91a4}
+.code button{font:600 .78rem/1 inherit;font-family:inherit;color:#c9cddb;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);border-radius:999px;padding:.35rem .7rem;cursor:pointer}
+.code button:hover{background:rgba(255,255,255,.14);color:#fff}`;
 function setMarkdown(host, text) {
   const root = host.shadowRoot || host.attachShadow({ mode: "open" });
   if (!purifyOk) { root.textContent = text; return; }
@@ -141,12 +145,22 @@ function setMarkdown(host, text) {
     FORBID_ATTR: ["style", "color", "bgcolor"],
   });
   root.innerHTML = `<style>${MD_CSS}</style>` + html;
+  // A Copy button on every code block (added after cleaning, so it isn't model content).
+  for (const pre of root.querySelectorAll("pre")) {
+    const wrap = document.createElement("div"); wrap.className = "code";
+    const bar = document.createElement("div"); bar.className = "bar";
+    const lang = (pre.querySelector("code")?.className.match(/language-([\w+-]+)/) || [])[1] || "code";
+    const name = document.createElement("span"); name.textContent = lang;
+    const cp = document.createElement("button"); cp.textContent = "Copy";
+    cp.onclick = () => navigator.clipboard.writeText(pre.innerText).then(() => { cp.textContent = "Copied"; setTimeout(() => (cp.textContent = "Copy"), 1400); }).catch(() => {});
+    bar.append(name, cp); pre.replaceWith(wrap); wrap.append(bar, pre);
+  }
 }
 
 function renderStatus() {
   const dot = $("statusDot"), t = $("statusText");
   dot.className = "dot";
-  if (!S.ready) { dot.classList.add("bad"); t.textContent = "Start it with Start Seed Chat.bat"; return; }
+  if (!S.ready) { dot.classList.add("bad"); t.textContent = "Seed Chat's helper isn't running"; return; }
   if (!S.ollamaPath) { dot.classList.add("bad"); t.textContent = "Ollama isn't installed"; return; }
   if (!S.ollamaOn) { dot.classList.add("bad"); t.textContent = "Ollama isn't running"; return; }
   dot.classList.add("ok"); t.textContent = `Ollama is running`;
@@ -181,32 +195,60 @@ function renderList() {
 }
 
 function msgNode(m) {
-  if (m.role === "user") { const n = el("div", "msg-user", m.content); return n; }
-  const wrap = el("div", "msg-ai");
-  const toggle = el("button", "steps-toggle"); toggle.hidden = !m.thinking;
-  const steps = el("div", "steps", m.thinking || "");
+  if (m.role === "user") {
+    const row = el("div", "u-row msg-in");
+    const bubble = el("div", "msg-user", m.content);
+    const acts = el("div", "u-actions");
+    const cp = el("button", null, "Copy");
+    cp.onclick = () => navigator.clipboard.writeText(m.content).then(() => { cp.textContent = "Copied"; setTimeout(() => (cp.textContent = "Copy"), 1400); }).catch(() => {});
+    const ed = el("button", null, "Edit"); ed.title = "Change this message and ask again";
+    ed.onclick = () => startEdit(m);
+    acts.append(cp, ed); row.append(bubble, acts);
+    return row;
+  }
+  const wrap = el("div", "msg-ai msg-in");
+  const avatar = el("div", "ai-avatar"); avatar.setAttribute("aria-hidden", "true");
+  const col = el("div", "ai-col");
+  const head = el("div", "ai-head");
+  const who = el("span", "ai-name", m.model ? tinyName(m.model) : "Model");
+  const state = el("span", "ai-state");
+  head.append(who, state);
+  const live = el("button", "ai-live");
+  const liveLabel = el("span", "ai-live-label", "Thinking");
+  const livePrev = el("span", "ai-live-prev");
+  live.append(liveLabel, livePrev);
+  live.onclick = () => wrap.classList.toggle("open");
+  const dots = el("div", "dots"); dots.append(el("i"), el("i"), el("i")); dots.setAttribute("aria-label", "Waiting for the reply");
+  const toggle = el("button", "steps-toggle");
   toggle.onclick = () => wrap.classList.toggle("open");
+  const steps = el("div", "steps", m.thinking || "");
   const body = el("div", "body");
   const meta = el("div", "meta");
-  wrap.append(toggle, steps, body, meta);
-  wrap._parts = { toggle, steps, body, meta };
+  col.append(head, live, dots, toggle, steps, body, meta);
+  wrap.append(avatar, col);
+  wrap._parts = { state, live, livePrev, dots, toggle, steps, body, meta };
   updateAi(wrap, m);
   return wrap;
 }
 function updateAi(wrap, m) {
-  const { toggle, steps, body, meta } = wrap._parts;
+  const { state, live, livePrev, dots, toggle, steps, body, meta } = wrap._parts;
+  const streaming = !m.done && !m.error;
+  wrap.classList.toggle("streaming", streaming);
+  const thinkingNow = streaming && m.thinking && !m.content;
+  live.hidden = !thinkingNow;
+  dots.hidden = !(streaming && !m.thinking && !m.content);
+  state.textContent = streaming ? (m.content ? "writing" : m.thinking ? "thinking" : "") : "";
+  if (thinkingNow) livePrev.textContent = m.thinking.slice(-220).replace(/\s+/g, " ").trim();
+  toggle.hidden = !m.thinking || thinkingNow;
   if (m.thinking) {
-    toggle.hidden = false;
-    toggle.textContent = m.thinkSecs != null ? `Thought for ${m.thinkSecs}s. See steps` : "Thinking. See steps";
+    toggle.textContent = m.thinkSecs != null ? `Thought for ${m.thinkSecs}s` : "Thinking";
     steps.textContent = m.thinking;
   }
-  if (m.error) { body.className = "err"; body.textContent = m.error; }
+  body.hidden = !m.content && !m.error;
+  if (m.error) { body.className = "body err"; body.textContent = m.error; }
   else setMarkdown(body, m.content);
   meta.replaceChildren();
   if (m.done && !m.error) {
-    if (m.stopped) meta.append(el("span", null, "Stopped"));
-    if (m.tps) meta.append(el("span", null, `${m.tps} tokens/s`));
-    if (m.model) meta.append(el("span", null, pillName(m.model)));
     if (m.content) {
       const cp = el("button", null, "Copy");
       cp.onclick = () => navigator.clipboard.writeText(m.content).then(() => { cp.textContent = "Copied"; setTimeout(() => (cp.textContent = "Copy"), 1400); }).catch(() => {});
@@ -217,16 +259,32 @@ function updateAi(wrap, m) {
         meta.append(say);
       }
     }
-  }
-  if (m.done && !m.error && S.current) {
-    const br = el("button", null, "Side chat"); br.title = "Continue from here in a new chat. This chat stays as it is.";
-    br.onclick = () => branchFrom(m); meta.append(br);
+    if (S.current) {
+      const br = el("button", null, "Side chat"); br.title = "Continue from here in a new chat. This chat stays as it is.";
+      br.onclick = () => branchFrom(m); meta.append(br);
+    }
   }
   if (m.done && S.current && S.current.messages.at(-1) === m) {
     const again = el("button", null, "Retry"); again.title = "Ask again (Alt+R)";
     again.onclick = retryLast; meta.append(again);
   }
+  if (m.done && !m.error) {
+    const info = el("span", "meta-info");
+    info.textContent = [m.stopped ? "Stopped" : "", m.tps ? `${m.tps} tokens/s` : ""].filter(Boolean).join("   ");
+    if (info.textContent) meta.append(info);
+  }
 }
+
+/* ---------- edit a message you sent ---------- */
+function startEdit(m) {
+  if (S.busy || !S.current) return;
+  const i = S.current.messages.indexOf(m);
+  if (i < 0) return;
+  S.editIndex = i;
+  const input = $("input"); input.value = m.content; autosize(); input.focus();
+  $("editChip").hidden = false;
+}
+function cancelEdit() { S.editIndex = null; $("editChip").hidden = true; }
 function renderThread() {
   const inner = $("threadInner"); inner.replaceChildren();
   if (!S.current) return;
@@ -238,21 +296,12 @@ function scrollDown(force) {
   if (force || t.scrollHeight - t.scrollTop - t.clientHeight < 160) t.scrollTop = t.scrollHeight;
 }
 
-/* composer placement with one glide */
+/* The message box always stays at the bottom; only the greeting and the chat swap above it. */
 function placeComposer(chatting) {
-  const comp = $("composer"), target = chatting ? $("dockSlot") : $("heroSlot");
-  const main = $("main");
-  if (comp.parentElement === target) { main.classList.toggle("chatting", chatting); return; }
-  const first = comp.getBoundingClientRect();
-  main.classList.toggle("chatting", chatting);
-  target.append(comp);
-  const last = comp.getBoundingClientRect();
-  if (!reduced && first.width) {
-    comp.animate([{ transform: `translate(${first.left - last.left}px,${first.top - last.top}px)` }, { transform: "none" }],
-      { duration: 560, easing: "cubic-bezier(.2,.8,.2,1)" });
-  }
+  const comp = $("composer");
+  if (comp.parentElement !== $("dockSlot")) $("dockSlot").append(comp);
+  $("main").classList.toggle("chatting", chatting);
 }
-
 function openChat(id) {
   if (S.busy) return;
   S.current = S.chats.find((c) => c.id === id) || null;
@@ -287,6 +336,12 @@ async function send() {
     placeComposer(true); renderThread();
   }
   const chat = S.current;
+  if (S.editIndex != null && chat.messages[S.editIndex]) {
+    for (const m of chat.messages.slice(S.editIndex)) m._node?.remove();
+    chat.messages.length = S.editIndex;
+    if (S.editIndex === 0) chat.title = text.slice(0, 48);
+  }
+  cancelEdit();
   const user = { role: "user", content: text };
   const ai = { role: "assistant", content: "", thinking: "", model: S.model, done: false };
   chat.messages.push(user, ai); chat.updated = Date.now();
@@ -871,6 +926,7 @@ $("openSetup").onclick = openSetup;
 $("openModels").onclick = openModels;
 $("quitApp").onclick = quit;
 $("micBtn").onclick = micClick;
+$("editCancel").onclick = () => { cancelEdit(); $("input").value = ""; autosize(); };
 $("updateBtn").onclick = updateClick;
 $("closeSetup").onclick = () => { $("sheetBg").hidden = true; };
 $("sheetBg").addEventListener("click", (e) => { if (e.target === $("sheetBg")) $("sheetBg").hidden = true; });
@@ -881,6 +937,7 @@ $("menuToggle").onclick = () => $("app").classList.toggle("side-open");
 document.addEventListener("click", (e) => { if (!$("modelMenu").hidden && !$("modelMenu").contains(e.target)) closeModelMenu(); });
 document.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase(), ctrl = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
+  if (e.key === "Escape" && S.editIndex != null && $("sheetBg").hidden && $("modelMenu").hidden) { cancelEdit(); $("input").value = ""; autosize(); return; }
   if (e.key === "Escape") {
     const open = !$("modelMenu").hidden || !$("sheetBg").hidden || $("app").classList.contains("side-open");
     closeModelMenu(); $("sheetBg").hidden = true; $("app").classList.remove("side-open");
