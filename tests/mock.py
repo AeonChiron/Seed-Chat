@@ -22,6 +22,13 @@ class App(BaseHTTPRequestHandler):
             b=open(f,"rb").read(); self.send_response(200)
             self.send_header("Content-Type","application/wasm" if f.endswith(".wasm") else "text/javascript"); self.send_header("Content-Length",str(len(b))); self.hdrs(); self.end_headers(); self.wfile.write(b); return
         if self.path.startswith("/models/"): return self.send(404,"text/plain","no")
+        if self.path.startswith("/icons/") or self.path in ("/manifest.webmanifest","/sw.js"):
+            f=os.path.join(ROOT, self.path.lstrip("/"))
+            if not os.path.exists(f): return self.send(404,"text/plain","no")
+            b=open(f,"rb").read(); self.send_response(200)
+            t={".png":"image/png",".webmanifest":"application/manifest+json",".js":"text/javascript"}[os.path.splitext(f)[1]]
+            self.send_header("Content-Type",t); self.send_header("Content-Length",str(len(b))); self.hdrs(); self.end_headers(); self.wfile.write(b); return
+        if self.path == "/api/app": return self.send(200,"application/json",json.dumps({"installed":False,"autostart":True}))
         if self.path == "/": self.send(200,"text/html; charset=utf-8",open(APP).read().replace("__SEED_TOKEN__", TOKEN))
         elif self.path == "/api/version": self.send(200,"application/json",json.dumps({"version":"1.1.0"}))
         elif self.path == "/api/voice": self.send(200,"application/json",json.dumps({"ready":STATE["voice"]}))

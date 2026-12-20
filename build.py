@@ -31,7 +31,7 @@ rep('<script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.j
 # 'self' + 'wasm-unsafe-eval' + blob: workers are for voice typing (Whisper runs in the page).
 csp = ("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
        "script-src 'self' blob: 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self' blob:; "
-       "style-src 'unsafe-inline'; font-src data:; img-src data:; media-src blob:; "
+       "style-src 'unsafe-inline'; font-src data:; img-src data: 'self'; media-src blob:; manifest-src 'self'; "
        "connect-src 'self' http://127.0.0.1:11434; base-uri 'none'; form-action 'none'\">\n")
 
 

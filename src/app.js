@@ -26,20 +26,6 @@ const S = {
   chats: [], current: null, busy: false, proc: null, hw: null, pulling: null,
 };
 
-/* ---------- icon ---------- */
-function drawIcon() {
-  const c = document.createElement("canvas"); c.width = c.height = 256; const g = c.getContext("2d");
-  const r = 56; g.fillStyle = "#06070c";
-  g.beginPath(); g.moveTo(r, 0); g.arcTo(256, 0, 256, 256, r); g.arcTo(256, 256, 0, 256, r); g.arcTo(0, 256, 0, 0, r); g.arcTo(0, 0, 256, 0, r); g.fill();
-  let gr = g.createRadialGradient(128, 200, 10, 128, 200, 170);
-  gr.addColorStop(0, "rgba(124,107,255,.85)"); gr.addColorStop(.5, "rgba(63,124,255,.35)"); gr.addColorStop(1, "rgba(0,0,0,0)");
-  g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
-  gr = g.createRadialGradient(110, 104, 6, 128, 120, 62);
-  gr.addColorStop(0, "#ffffff"); gr.addColorStop(.18, "#b9b0ff"); gr.addColorStop(.6, "#5b6dff"); gr.addColorStop(1, "#1c2a70");
-  g.fillStyle = gr; g.beginPath(); g.arc(128, 120, 58, 0, Math.PI * 2); g.fill();
-  return c.toDataURL("image/png");
-}
-
 /* ---------- local helpers ---------- */
 // Seed Chat's own tiny server (server.ps1) answers on this same address. Every call carries
 // X-Seed so other websites open in your browser can't use it.
@@ -430,6 +416,9 @@ async function renderSetup() {
   }
   b.append(oc);
 
+  b.append(el("h3", null, "App"));
+  b.append(await appCard());
+
   b.append(el("h3", null, "Voice typing"));
   await voiceReady();
   b.append(voiceCard());
@@ -801,6 +790,55 @@ async function retryLast() {
   await runReply(chat, ai, S.think && !S.noThink[ai.model]);
 }
 
+/* ---------- install as an app (own icon and taskbar spot) ---------- */
+const standalone = () => matchMedia("(display-mode: standalone)").matches;
+let installPrompt = null;
+try { navigator.serviceWorker?.register("/sw.js").catch(() => {}); } catch {}
+addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault(); installPrompt = e;
+  $("installBtn").hidden = false;
+  if (location.hash === "#install") $("installBanner").hidden = false;
+});
+addEventListener("appinstalled", () => {
+  installPrompt = null; $("installBtn").hidden = true; $("installBanner").hidden = true;
+  toast("Installed. Seed Chat now has its own icon. Right-click it on the taskbar and choose Pin to taskbar.", 9000);
+  local("/api/app/tidy", { method: "POST" }).catch(() => {});
+});
+async function installApp() {
+  if (installPrompt) {
+    $("installBanner").hidden = true;
+    installPrompt.prompt();
+    const r = await installPrompt.userChoice.catch(() => null);
+    if (r?.outcome !== "accepted") toast("No problem. You can install it later from Setup.");
+    return;
+  }
+  // The plain app window can't install itself, so open Seed Chat in a normal Edge window where it can.
+  const j = await (await local("/api/app/open-in-edge", { method: "POST" })).json().catch(() => ({}));
+  toast(j.ok ? "Edge opened Seed Chat. Press Install Seed Chat there." : `Couldn't open Edge: ${j.error || "unknown error"}`, 7000);
+}
+$("installBtn").onclick = installApp;
+$("installNow").onclick = installApp;
+$("installLater").onclick = () => { $("installBanner").hidden = true; history.replaceState(null, "", "/"); };
+async function appCard() {
+  const c = el("div", "card");
+  const st = await (await local("/api/app")).json().catch(() => ({}));
+  if (standalone() || st.installed) {
+    c.append(el("div", null, "Seed Chat is installed as an app with its own icon. To pin it, right-click it on the taskbar or in the Start menu and choose Pin to taskbar."));
+  } else {
+    c.append(el("div", null, "Install Seed Chat so it gets its own icon on the taskbar and in the Start menu, instead of Edge's."));
+    const b = el("button", "btn", "Install Seed Chat"); b.onclick = installApp; c.append(b);
+  }
+  const row2 = el("label", "small"); row2.style.cssText = "display:flex;gap:0.5rem;align-items:center;cursor:pointer";
+  const box = el("input"); box.type = "checkbox"; box.checked = !!st.autostart;
+  box.onchange = async () => {
+    const r = await (await local(box.checked ? "/api/app/autostart-on" : "/api/app/autostart-off", { method: "POST" })).json().catch(() => ({}));
+    if (!r.ok) { box.checked = !box.checked; toast("Couldn't change that setting."); }
+  };
+  row2.append(box, "Start Seed Chat's helper when Windows starts (recommended, so the app icon always opens)");
+  c.append(row2);
+  return c;
+}
+
 /* ---------- start ---------- */
 async function init() {
   try { const r = await local("/api/ping", { signal: AbortSignal.timeout(3000) }); S.ready = r.ok; } catch { S.ready = false; }
@@ -858,6 +896,5 @@ document.addEventListener("keydown", (e) => {
 });
 
 /* ---------- boot ---------- */
-{ const l = document.createElement("link"); l.rel = "icon"; l.href = drawIcon(); document.head.append(l); }
 renderList(); renderModelName(); renderStatus(); setHeroNote();
 init().then(() => { renderStatus(); setHeroNote(); });

@@ -32,11 +32,27 @@ $vendorFiles = @(
   @{ name = 'ort-wasm-simd-threaded.asyncify.wasm'; url = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort-wasm-simd-threaded.asyncify.wasm'; sha = '49871F5A4409519797E127440868A6D1923339D9185907F301A5B2A1D90AF082' }
 )
 
-function Open-Window {
-  # Edge's app mode gives a clean window with no tabs or address bar.
-  $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") |
+function Get-Edge {
+  @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") |
     Where-Object { Test-Path $_ } | Select-Object -First 1
-  if ($edge) { Start-Process $edge "--app=$base" } else { Start-Process $base }
+}
+# Once Seed Chat is installed as an app in Edge, Edge makes a Start menu shortcut that opens it with
+# its own icon and taskbar spot. Find it so Seed Chat can open that instead of a plain Edge window.
+function Find-AppShortcut {
+  $dir = [Environment]::GetFolderPath('Programs')
+  if (-not $dir -or -not (Test-Path $dir)) { return $null }
+  $ws = New-Object -ComObject WScript.Shell
+  foreach ($f in Get-ChildItem -Path $dir -Filter 'Seed Chat*.lnk' -Recurse -ErrorAction SilentlyContinue) {
+    try { if ($ws.CreateShortcut($f.FullName).Arguments -match '--app-id=') { return $f.FullName } } catch {}
+  }
+  return $null
+}
+function Open-Window {
+  $app = Find-AppShortcut
+  if ($app) { Start-Process $app; return }
+  # Not installed yet: open a normal Edge window, where Seed Chat offers "Install Seed Chat" right away.
+  $edge = Get-Edge
+  if ($edge) { Start-Process $edge @('--new-window', "$($base)#install") } else { Start-Process $base }
 }
 
 function Get-AppVersion {
@@ -47,18 +63,35 @@ function Get-AppVersion {
 # Seed Chat installs itself in its own app folder (outside OneDrive, which would upload the chats)
 # and adds "Seed Chat" to the desktop and Start menu. From there it can be pinned to the taskbar.
 $installDir = Join-Path $env:LOCALAPPDATA 'Programs\SeedChat'
+function New-HelperShortcut([string]$path, [string]$dir, [string]$extra) {
+  $ws = New-Object -ComObject WScript.Shell
+  $lnk = $ws.CreateShortcut($path)
+  $lnk.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  $lnk.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $dir 'server.ps1')`" $extra".Trim()
+  $lnk.WorkingDirectory = $dir
+  $lnk.IconLocation = (Join-Path $dir 'seedchat.ico') + ',0'
+  $lnk.Description = 'Seed Chat'
+  $lnk.Save()
+}
 function Install-Shortcuts([string]$dir) {
-  $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  foreach ($folder in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
+    if ($folder) { New-HelperShortcut (Join-Path $folder 'Seed Chat.lnk') $dir '' }
+  }
+}
+# Start the helper (hidden, no window) when Windows starts, so the Seed Chat app icon always opens straight away.
+$autoStartLink = Join-Path ([Environment]::GetFolderPath('Startup')) 'Seed Chat helper.lnk'
+function Set-AutoStart([bool]$on) {
+  $off = Join-Path $installDir 'data\autostart-off'
+  if ($on) { New-HelperShortcut $autoStartLink $installDir '-NoOpen'; Remove-Item -Force $off -ErrorAction SilentlyContinue }
+  else { Remove-Item -Force $autoStartLink -ErrorAction SilentlyContinue; New-Item -ItemType File -Force -Path $off | Out-Null }
+}
+# Once Edge's own "Seed Chat" app shortcut exists, remove the older helper shortcuts with the same name
+# (they opened a plain Edge window with Edge's logo).
+function Remove-OldShortcuts {
   $ws = New-Object -ComObject WScript.Shell
   foreach ($folder in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
-    if (-not $folder) { continue }
-    $lnk = $ws.CreateShortcut((Join-Path $folder 'Seed Chat.lnk'))
-    $lnk.TargetPath = $ps
-    $lnk.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $dir 'server.ps1')`""
-    $lnk.WorkingDirectory = $dir
-    $lnk.IconLocation = (Join-Path $dir 'seedchat.ico') + ',0'
-    $lnk.Description = 'Seed Chat'
-    $lnk.Save()
+    $p = Join-Path $folder 'Seed Chat.lnk'
+    try { if ((Test-Path $p) -and ($ws.CreateShortcut($p).TargetPath -match 'powershell\.exe$')) { Remove-Item -Force $p } } catch {}
   }
 }
 function Start-Installed([bool]$noOpen) {
@@ -82,7 +115,11 @@ if ($here -ine $target) {
   }
   # If copying failed, keep running from here.
 } else {
-  try { if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'Seed Chat.lnk'))) { Install-Shortcuts $installDir } } catch {}
+  try {
+    if (Find-AppShortcut) { Remove-OldShortcuts }
+    elseif (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'Seed Chat.lnk'))) { Install-Shortcuts $installDir }
+    if (-not (Test-Path (Join-Path $installDir 'data\autostart-off')) -and -not (Test-Path $autoStartLink)) { Set-AutoStart $true }
+  } catch {}
 }
 
 New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
@@ -143,7 +180,7 @@ function Send-File($res, [string]$baseDir, [string]$rel, [bool]$headOnly) {
   if (-not $full.StartsWith($baseFull, [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $full -PathType Leaf)) {
     Send $res 404 'text/plain' 'Not found'; return
   }
-  $types = @{ '.js' = 'text/javascript'; '.mjs' = 'text/javascript'; '.wasm' = 'application/wasm'; '.json' = 'application/json'; '.txt' = 'text/plain' }
+  $types = @{ '.js' = 'text/javascript'; '.mjs' = 'text/javascript'; '.wasm' = 'application/wasm'; '.json' = 'application/json'; '.txt' = 'text/plain'; '.png' = 'image/png'; '.webmanifest' = 'application/manifest+json' }
   $ext = [IO.Path]::GetExtension($full).ToLower()
   $res.StatusCode = 200
   $res.ContentType = if ($types.ContainsKey($ext)) { $types[$ext] } else { 'application/octet-stream' }
@@ -271,6 +308,8 @@ while ($listener.IsListening) {
 
     if (($method -eq 'GET' -or $method -eq 'HEAD') -and $path.StartsWith('/vendor/')) { Send-File $res $vendorDir $path.Substring(8) ($method -eq 'HEAD'); continue }
     if (($method -eq 'GET' -or $method -eq 'HEAD') -and $path.StartsWith('/models/')) { Send-File $res $modelsDir $path.Substring(8) ($method -eq 'HEAD'); continue }
+    if (($method -eq 'GET' -or $method -eq 'HEAD') -and $path.StartsWith('/icons/')) { Send-File $res (Join-Path $root 'icons') $path.Substring(7) ($method -eq 'HEAD'); continue }
+    if (($method -eq 'GET' -or $method -eq 'HEAD') -and ($path -eq '/manifest.webmanifest' -or $path -eq '/sw.js')) { Send-File $res $root $path.Substring(1) ($method -eq 'HEAD'); continue }
 
     switch ("$method $path") {
       'GET /' { Send $res 200 'text/html; charset=utf-8' (([IO.File]::ReadAllText($page, $utf8)).Replace('__SEED_TOKEN__', $token)) }
@@ -308,6 +347,14 @@ while ($listener.IsListening) {
           if ($changed) { $restart = $true; $listener.Stop() }
         } catch { Send-Json $res @{ ok = $false; error = $_.Exception.Message } }
       }
+      'GET /api/app' { Send-Json $res @{ installed = [bool](Find-AppShortcut); autostart = (Test-Path $autoStartLink) } }
+      'POST /api/app/open-in-edge' {
+        $edge = Get-Edge
+        if ($edge) { Start-Process $edge "$($base)#install"; Send-Json $res @{ ok = $true } } else { Send-Json $res @{ ok = $false; error = 'Microsoft Edge was not found' } }
+      }
+      'POST /api/app/autostart-on' { try { Set-AutoStart $true; Send-Json $res @{ ok = $true } } catch { Send-Json $res @{ ok = $false; error = $_.Exception.Message } } }
+      'POST /api/app/autostart-off' { try { Set-AutoStart $false; Send-Json $res @{ ok = $true } } catch { Send-Json $res @{ ok = $false; error = $_.Exception.Message } } }
+      'POST /api/app/tidy' { try { if (Find-AppShortcut) { Remove-OldShortcuts }; Send-Json $res @{ ok = $true } } catch { Send-Json $res @{ ok = $false } } }
       'POST /api/quit' { Send $res 200 'application/json' '{"ok":true}'; $listener.Stop() }
       default { Send $res 404 'text/plain' 'Not found' }
     }
