@@ -75,10 +75,10 @@ data\chats.json      ->  saved chats (git-ignored)
    - Seed's wording was "mic myself up so I can hear my audio" - confirm whether he also wants replies
      read aloud. If so, use speechSynthesis with `voice.localService === true` only (Edge's
      "Online (Natural)" voices are cloud).
-3. **Update button, no manual restart.** Repo is public at github.com/AeonChiron/seed-chat.
+3. **Update button, no manual restart.** Repo is public at github.com/AeonChiron/Seed-Chat.
    - `version.txt` holds the version. "Check for updates" reads
-     `https://raw.githubusercontent.com/AeonChiron/seed-chat/main/version.txt`.
-   - "Update" downloads `https://codeload.github.com/AeonChiron/seed-chat/zip/refs/heads/main`,
+     `https://raw.githubusercontent.com/AeonChiron/Seed-Chat/main/version.txt`.
+   - "Update" downloads `https://codeload.github.com/AeonChiron/Seed-Chat/zip/refs/heads/main`,
      backs up the current files to `backup\<version>\`, copies the new ones over, never touches
      `data\`, `models\` or `backup\`. If server.ps1 changed, stop the listener, start a fresh
      server.ps1 with a -NoOpen switch, and have the page poll /api/ping then reload.
