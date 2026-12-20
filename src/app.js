@@ -1,0 +1,538 @@
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const API = "http://127.0.0.1:11434";
+// huihui-ai's own Ollama builds: same model as the Hugging Face repo, but as single downloads
+// (every file in the Hugging Face repo is split in parts, which Ollama can't pull).
+const MODEL_REPO = "huihui_ai/Qwen4-abliterated";
+// Sizes as listed on ollama.com/huihui_ai/Qwen4-abliterated/tags (GB). Biggest that fits wins.
+const QUANTS = [
+  { tag: "UD-Q4_K_M", gb: 36 },
+  { tag: "UD-IQ4_XS", gb: 33 },
+  { tag: "UD-Q3_K_XL", gb: 32 },
+  { tag: "UD-IQ2_M", gb: 28 },
+];
+const CTX = 32768;
+// Model downloads before 0.35.0 have a path traversal flaw (CVE-2026-103663).
+const MIN_OLLAMA = "0.35.0";
+const verLt = (a, b) => {
+  const pa = String(a).split(/[.-]/).map((x) => parseInt(x, 10) || 0), pb = String(b).split(".").map(Number);
+  for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== pb[i]) return (pa[i] || 0) < pb[i]; }
+  return false;
+};
+const isLocalHost = (h) => !h || /^(https?:\/\/)?(127\.0\.0\.1|localhost|\[?::1\]?)(:\d+)?\/?$/i.test(h.trim());
+
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("seedchat." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("seedchat." + k, JSON.stringify(v)); } catch {} },
+};
+
+const S = {
+  ready: false, ollamaHost: "", ollamaPath: null, ollamaOn: false, ollamaVersion: "",
+  models: [], model: store.get("model", null), think: store.get("think", true), noThink: store.get("noThink", {}),
+  chats: [], current: null, busy: false, proc: null, hw: null, pulling: null,
+};
+
+/* ---------- icon ---------- */
+function drawIcon() {
+  const c = document.createElement("canvas"); c.width = c.height = 256; const g = c.getContext("2d");
+  const r = 56; g.fillStyle = "#06070c";
+  g.beginPath(); g.moveTo(r, 0); g.arcTo(256, 0, 256, 256, r); g.arcTo(256, 256, 0, 256, r); g.arcTo(0, 256, 0, 0, r); g.arcTo(0, 0, 256, 0, r); g.fill();
+  let gr = g.createRadialGradient(128, 200, 10, 128, 200, 170);
+  gr.addColorStop(0, "rgba(124,107,255,.85)"); gr.addColorStop(.5, "rgba(63,124,255,.35)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
+  gr = g.createRadialGradient(110, 104, 6, 128, 120, 62);
+  gr.addColorStop(0, "#ffffff"); gr.addColorStop(.18, "#b9b0ff"); gr.addColorStop(.6, "#5b6dff"); gr.addColorStop(1, "#1c2a70");
+  g.fillStyle = gr; g.beginPath(); g.arc(128, 120, 58, 0, Math.PI * 2); g.fill();
+  return c.toDataURL("image/png");
+}
+
+/* ---------- local helpers ---------- */
+// Seed Chat's own tiny server (server.ps1) answers on this same address. Every call carries
+// X-Seed so other websites open in your browser can't use it.
+const local = (path, opts = {}) => fetch(path, { ...opts, headers: { "X-Seed": "1", ...(opts.headers || {}) } });
+async function getJSON(path) {
+  const r = await fetch(API + path, { signal: AbortSignal.timeout(4000) });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+function postStream(path, body, onLine) {
+  const ctrl = new AbortController();
+  const proc = { kill: () => { ctrl.abort(); return Promise.resolve(); } };
+  const done = (async () => {
+    let errText = "";
+    try {
+      const r = await fetch(API + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: ctrl.signal });
+      if (!r.body) return { code: r.ok ? 0 : r.status, errText: r.ok ? "" : await r.text() };
+      const reader = r.body.getReader(), dec = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true }); let i;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+          if (line) { try { onLine(JSON.parse(line)); } catch {} }
+        }
+      }
+      if (buf.trim()) { try { onLine(JSON.parse(buf.trim())); } catch {} }
+      return { code: r.ok ? 0 : r.status, errText };
+    } catch (e) { return { code: -1, errText: e.name === "AbortError" ? "stopped" : e.message }; }
+  })();
+  return { proc, done };
+}
+
+/* ---------- ollama ---------- */
+async function refreshOllama() {
+  try { const v = await getJSON("/api/version"); S.ollamaOn = true; S.ollamaVersion = v.version || ""; }
+  catch { S.ollamaOn = false; }
+  S.outdated = S.ollamaOn && !!S.ollamaVersion && verLt(S.ollamaVersion, MIN_OLLAMA);
+  if (S.ollamaOn) {
+    try { const t = await getJSON("/api/tags"); S.models = (t.models || []).map((m) => ({ name: m.name, size: m.size })); } catch { S.models = []; }
+    if (!S.model && S.models.length) setModel(S.models[0].name);
+  }
+  renderStatus(); renderModelName();
+}
+async function startOllama() {
+  await local("/api/start-ollama", { method: "POST" }).catch(() => {});
+  for (let i = 0; i < 15 && !S.ollamaOn; i++) { await new Promise((r) => setTimeout(r, 1000)); await refreshOllama(); }
+}
+
+/* ---------- hardware (read by server.ps1, nothing leaves the PC) ---------- */
+async function readHardware() {
+  const out = { totalGB: null, freeGB: null, gpu: "", vramGB: 0, drive: "C", diskFreeGB: null };
+  try {
+    const j = await (await local("/api/hw")).json();
+    out.totalGB = j.totalGB; out.freeGB = j.freeGB; out.drive = j.drive; out.diskFreeGB = j.diskFreeGB;
+    out.gpu = [].concat(j.gpus || []).join(", ");
+    const v = [].concat(j.vram || []).map(Number).filter((x) => x > 0);
+    if (v.length) out.vramGB = Math.round(Math.max(...v) / 1073741824 * 10) / 10;
+    if (j.nvidia) {
+      const [name, mb] = String(j.nvidia).split(",").map((s) => s.trim());
+      if (name && Number(mb)) { out.gpu = name; out.vramGB = Math.round(Number(mb) / 1024 * 10) / 10; }
+    }
+    S.ollamaPath = j.ollama || null;
+    S.ollamaHost = j.ollamaHost || "";
+  } catch {}
+  return out;
+}
+function recommend(hw) {
+  if (!hw || !hw.totalGB) return null;
+  const usable = hw.totalGB + hw.vramGB - 8; // keep 8 GB for Windows and your apps
+  for (const q of QUANTS) {
+    const need = q.gb + 3; // model + a 32k context
+    if (need <= usable) {
+      const onGpu = need <= hw.vramGB;
+      return { ...q, need, verdict: onGpu ? "Fits on your graphics card. Should run fast." :
+        hw.vramGB >= 6 ? "Splits between your graphics card and RAM. Only about 3B parameters work per word, so it should still run at a usable speed." :
+        "Runs mostly on your processor and RAM. It will work but replies will be slow." };
+    }
+  }
+  return { none: true, usable };
+}
+
+/* ---------- chats, saved next to the app in data\chats.json ---------- */
+async function loadChats() {
+  try { const r = await local("/api/chats"); S.chats = r.ok ? await r.json() : []; }
+  catch { S.chats = []; }
+  if (!Array.isArray(S.chats)) S.chats = [];
+  renderList();
+}
+let saveTimer = 0;
+function saveChats() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    const clean = S.chats.map((c) => ({ ...c, messages: c.messages.map(({ _node, ...m }) => m) }));
+    local("/api/chats", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(clean) })
+      .then((r) => { if (!r.ok) throw new Error(); })
+      .catch(() => { $("statusText").textContent = "Couldn't save chats. Is the Seed Chat window still open?"; });
+  }, 400);
+}
+
+/* ---------- rendering ---------- */
+const purifyOk = typeof window.DOMPurify !== "undefined" && typeof window.marked !== "undefined";
+if (purifyOk) {
+  DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+    if (node.tagName === "A") {
+      const h = node.getAttribute("href") || "";
+      if (!h.startsWith("https://")) node.removeAttribute("href");
+    }
+  });
+}
+const MD_CSS = `:host{display:block;color:#eceef5;font:15.5px/1.65 "Onest Variable","Segoe UI",system-ui,sans-serif}
+p{margin:0 0 .8em}p:last-child{margin-bottom:0}h1,h2,h3{font-weight:600;letter-spacing:-.01em;margin:1.1em 0 .4em;line-height:1.3}
+h1{font-size:1.3em}h2{font-size:1.15em}h3{font-size:1.02em}ul,ol{margin:0 0 .8em;padding-left:1.3em}li{margin:.2em 0}
+code{font-family:"Cascadia Code",Consolas,monospace;font-size:.88em;background:rgba(255,255,255,.07);padding:.1em .35em;border-radius:6px}
+pre{background:rgba(8,9,14,.85);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:14px 16px;overflow:auto;margin:0 0 .8em}
+pre code{background:none;padding:0;font-size:.86em}a{color:#a9bcff}blockquote{margin:0 0 .8em;padding-left:12px;border-left:2px solid rgba(255,255,255,.15);color:#a6abbd}
+table{border-collapse:collapse;margin:0 0 .8em}td,th{border:1px solid rgba(255,255,255,.1);padding:6px 10px;text-align:left}hr{border:0;border-top:1px solid rgba(255,255,255,.1)}`;
+function setMarkdown(host, text) {
+  const root = host.shadowRoot || host.attachShadow({ mode: "open" });
+  if (!purifyOk) { root.textContent = text; return; }
+  const html = DOMPurify.sanitize(marked.parse(text || ""), {
+    FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "iframe", "img"],
+    FORBID_ATTR: ["style", "color", "bgcolor"],
+  });
+  root.innerHTML = `<style>${MD_CSS}</style>` + html;
+}
+
+function renderStatus() {
+  const dot = $("statusDot"), t = $("statusText");
+  dot.className = "dot";
+  if (!S.ready) { dot.classList.add("bad"); t.textContent = "Start it with Start Seed Chat.bat"; return; }
+  if (!S.ollamaPath) { dot.classList.add("bad"); t.textContent = "Ollama isn't installed"; return; }
+  if (!S.ollamaOn) { dot.classList.add("bad"); t.textContent = "Ollama isn't running"; return; }
+  dot.classList.add("ok"); t.textContent = `Ollama is running`;
+}
+function shortName(n) { return n.replace(/^hf\.co\/[^/]+\//, "").replace(/^huihui_ai\//, "Huihui ").replace(/-GGUF:/i, " ").replace(/:35b-a3b-/, " 35B ").replace(/:latest$/, ""); }
+function renderModelName() {
+  $("modelName").textContent = S.model ? shortName(S.model) : "Pick a model";
+  $("input").placeholder = S.model ? `Message ${shortName(S.model).split(" ")[0]}` : "Ask anything";
+  const noThink = S.model && S.noThink[S.model];
+  $("thinkBtn").setAttribute("aria-pressed", String(S.think && !noThink));
+  $("thinkBtn").disabled = !!noThink;
+  $("thinkBtn").title = noThink ? "This model can't think before answering" : "Let the model think before it answers";
+}
+function setModel(name) { S.model = name; store.set("model", name); renderModelName(); }
+
+function renderList() {
+  const list = $("list"); list.replaceChildren();
+  const chats = [...S.chats].sort((a, b) => b.updated - a.updated);
+  if (!chats.length) { list.append(el("div", "list-empty", "Your chats show up here.")); return; }
+  for (const c of chats) {
+    const row = el("div", "chat-item" + (S.current && S.current.id === c.id ? " on" : ""));
+    const t = el("button", "t", c.title || "New chat"); t.onclick = () => openChat(c.id);
+    const x = el("button", "x"); x.setAttribute("aria-label", `Delete "${c.title}"`);
+    x.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="m3 3 6 6M9 3 3 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+    x.onclick = (e) => { e.stopPropagation(); deleteChat(c.id); };
+    row.append(t, x); list.append(row);
+  }
+}
+
+function msgNode(m) {
+  if (m.role === "user") { const n = el("div", "msg-user", m.content); return n; }
+  const wrap = el("div", "msg-ai");
+  const toggle = el("button", "steps-toggle"); toggle.hidden = !m.thinking;
+  const steps = el("div", "steps", m.thinking || "");
+  toggle.onclick = () => wrap.classList.toggle("open");
+  const body = el("div", "body");
+  const meta = el("div", "meta");
+  wrap.append(toggle, steps, body, meta);
+  wrap._parts = { toggle, steps, body, meta };
+  updateAi(wrap, m);
+  return wrap;
+}
+function updateAi(wrap, m) {
+  const { toggle, steps, body, meta } = wrap._parts;
+  if (m.thinking) {
+    toggle.hidden = false;
+    toggle.textContent = m.thinkSecs != null ? `Thought for ${m.thinkSecs}s. See steps` : "Thinking. See steps";
+    steps.textContent = m.thinking;
+  }
+  if (m.error) { body.className = "err"; body.textContent = m.error; }
+  else setMarkdown(body, m.content);
+  meta.replaceChildren();
+  if (m.done && !m.error) {
+    if (m.stopped) meta.append(el("span", null, "Stopped"));
+    if (m.tps) meta.append(el("span", null, `${m.tps} tokens/s`));
+    if (m.model) meta.append(el("span", null, shortName(m.model)));
+    if (m.content) {
+      const cp = el("button", null, "Copy");
+      cp.onclick = () => navigator.clipboard.writeText(m.content).then(() => { cp.textContent = "Copied"; setTimeout(() => (cp.textContent = "Copy"), 1400); }).catch(() => {});
+      meta.append(cp);
+    }
+  }
+}
+function renderThread() {
+  const inner = $("threadInner"); inner.replaceChildren();
+  if (!S.current) return;
+  for (const m of S.current.messages) { const n = msgNode(m); m._node = n; inner.append(n); }
+  scrollDown(true);
+}
+function scrollDown(force) {
+  const t = $("thread");
+  if (force || t.scrollHeight - t.scrollTop - t.clientHeight < 160) t.scrollTop = t.scrollHeight;
+}
+
+/* composer placement with one glide */
+function placeComposer(chatting) {
+  const comp = $("composer"), target = chatting ? $("dockSlot") : $("heroSlot");
+  const main = $("main");
+  if (comp.parentElement === target) { main.classList.toggle("chatting", chatting); return; }
+  const first = comp.getBoundingClientRect();
+  main.classList.toggle("chatting", chatting);
+  target.append(comp);
+  const last = comp.getBoundingClientRect();
+  if (!reduced && first.width) {
+    comp.animate([{ transform: `translate(${first.left - last.left}px,${first.top - last.top}px)` }, { transform: "none" }],
+      { duration: 560, easing: "cubic-bezier(.2,.8,.2,1)" });
+  }
+}
+
+function openChat(id) {
+  if (S.busy) return;
+  S.current = S.chats.find((c) => c.id === id) || null;
+  placeComposer(!!S.current); renderThread(); renderList();
+  $("app").classList.remove("side-open");
+  $("input").focus();
+}
+function newChat() {
+  if (S.busy) return;
+  S.current = null; placeComposer(false); renderThread(); renderList(); $("input").focus();
+}
+function deleteChat(id) {
+  S.chats = S.chats.filter((c) => c.id !== id);
+  if (S.current && S.current.id === id) { S.current = null; placeComposer(false); renderThread(); }
+  saveChats(); renderList();
+}
+
+/* ---------- sending ---------- */
+function autosize() { const t = $("input"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 240) + "px"; }
+function setBusy(b) { S.busy = b; $("main").classList.toggle("busy", b); $("send").setAttribute("aria-label", b ? "Stop" : "Send"); }
+
+async function send() {
+  if (S.busy) { stop(); return; }
+  const text = $("input").value.trim();
+  if (!text) return;
+  if (!S.ready || !S.ollamaOn) { openSetup(); return; }
+  if (!S.model) { openModelMenu(); return; }
+
+  if (!S.current) {
+    S.current = { id: Date.now().toString(36), title: text.slice(0, 48), messages: [], updated: Date.now() };
+    S.chats.push(S.current);
+    placeComposer(true); renderThread();
+  }
+  const chat = S.current;
+  const user = { role: "user", content: text };
+  const ai = { role: "assistant", content: "", thinking: "", model: S.model, done: false };
+  chat.messages.push(user, ai); chat.updated = Date.now();
+  const inner = $("threadInner");
+  user._node = msgNode(user); inner.append(user._node);
+  ai._node = msgNode(ai); inner.append(ai._node);
+  $("input").value = ""; autosize(); scrollDown(true); renderList();
+  await runReply(chat, ai, S.think && !S.noThink[S.model]);
+}
+
+async function runReply(chat, ai, think) {
+  setBusy(true);
+  $("stripLabel").textContent = think ? "Thinking" : "Writing";
+  $("stripSteps").hidden = !think;
+  const history = chat.messages.filter((m) => m !== ai && !m.error).map((m) => ({ role: m.role, content: m.content }));
+  const body = { model: ai.model, messages: history, stream: true, think, options: { num_ctx: CTX }, keep_alive: "30m" };
+  let t0 = performance.now(), tFirstContent = null, frame = 0, errMsg = "";
+  const paint = () => { frame = 0; updateAi(ai._node, ai); scrollDown(); };
+  const { proc, done } = postStream("/api/chat", body, (j) => {
+    if (j.error) { errMsg = j.error; return; }
+    const m = j.message || {};
+    if (m.thinking) ai.thinking += m.thinking;
+    if (m.content) {
+      if (tFirstContent == null) { tFirstContent = performance.now(); if (ai.thinking) ai.thinkSecs = Math.max(1, Math.round((tFirstContent - t0) / 1000)); $("stripLabel").textContent = "Writing"; }
+      ai.content += m.content;
+    }
+    if (j.done && j.eval_count && j.eval_duration) ai.tps = Math.round(j.eval_count / (j.eval_duration / 1e9) * 10) / 10;
+    if (!frame) frame = requestAnimationFrame(paint);
+  });
+  S.proc = proc;
+  const res = await done;
+  S.proc = null;
+  // Known Ollama bug on RTX 50-series cards under Windows: loading sometimes crashes with this
+  // error and works on the next try. Retry once by itself.
+  if (errMsg && /shared object initialization failed/i.test(errMsg) && !ai.content && !ai._retried) {
+    ai._retried = true; ai.thinking = ""; return runReply(chat, ai, think);
+  }
+  if (errMsg && /think/i.test(errMsg) && think && !ai.content) {
+    S.noThink[ai.model] = true; store.set("noThink", S.noThink); renderModelName();
+    ai.thinking = ""; return runReply(chat, ai, false);
+  }
+  if (errMsg) ai.error = `Ollama said: ${errMsg}` + (/shared object initialization failed/i.test(errMsg) ? "\nThis is a known Ollama bug on RTX 50-series cards. Close some apps to free memory and send again." : "") + (/architecture|unknown model|unsupported/i.test(errMsg) ? "\nYour Ollama may be too old for this model. Update it from ollama.com/download." : "");
+  else if (!ai.content && !ai.stopped && res.code !== 0) ai.error = "Couldn't reach Ollama. Open Models and setup to check it's running.";
+  if (ai.thinking && ai.thinkSecs == null) ai.thinkSecs = Math.max(1, Math.round((performance.now() - t0) / 1000));
+  ai.done = true; chat.updated = Date.now();
+  updateAi(ai._node, ai); setBusy(false); saveChats(); renderList();
+}
+function stop() {
+  const last = S.current?.messages.at(-1);
+  if (last) last.stopped = true;
+  S.proc?.kill().catch(() => {});
+}
+
+/* ---------- model menu ---------- */
+function openModelMenu() {
+  const menu = $("modelMenu"), btn = $("modelBtn");
+  menu.replaceChildren();
+  if (!S.models.length) {
+    menu.append(el("div", "empty", S.ollamaOn ? "No models yet. Download one in Models and setup." : "Ollama isn't running. Open Models and setup."));
+    const b = el("button", null, "Open Models and setup"); b.onclick = () => { closeModelMenu(); openSetup(); }; menu.append(b);
+  }
+  for (const m of S.models) {
+    const b = el("button", m.name === S.model ? "on" : null);
+    b.setAttribute("role", "option"); b.setAttribute("aria-selected", String(m.name === S.model));
+    b.append(el("span", null, shortName(m.name)), el("span", "sz", (m.size / 1e9).toFixed(1) + " GB"));
+    b.onclick = () => { setModel(m.name); closeModelMenu(); $("input").focus(); };
+    menu.append(b);
+  }
+  menu.hidden = false;
+  const r = btn.getBoundingClientRect(), h = menu.offsetHeight;
+  const above = r.top - h - 8 > 8;
+  menu.style.left = Math.min(r.left, innerWidth - menu.offsetWidth - 12) + "px";
+  menu.style.top = (above ? r.top - h - 8 : r.bottom + 8) + "px";
+  btn.setAttribute("aria-expanded", "true");
+  (menu.querySelector("button.on") || menu.querySelector("button"))?.focus();
+}
+function closeModelMenu() { $("modelMenu").hidden = true; $("modelBtn").setAttribute("aria-expanded", "false"); }
+
+/* ---------- setup sheet ---------- */
+function row(dl, k, v) { dl.append(el("dt", null, k), el("dd", null, v)); }
+async function openSetup() {
+  $("sheetBg").hidden = false;
+  await renderSetup();
+}
+async function renderSetup() {
+  const b = $("sheetBody"); b.replaceChildren();
+  if (!S.ready) {
+    const card = el("div", "card");
+    card.append(el("div", null, "Seed Chat isn't running. Open your Seed Chat folder and double-click Start Seed Chat.bat. This page then opens by itself."));
+    b.append(card); return;
+  }
+  b.append(el("p", "small", "Checking your PC…"));
+  if (!S.hw) S.hw = await readHardware();
+  await refreshOllama();
+  b.replaceChildren();
+
+  const hw = S.hw;
+  b.append(el("h3", null, "Your PC"));
+  const dl = el("dl", "rows");
+  row(dl, "Memory", hw.totalGB ? `${hw.totalGB} GB total, ${hw.freeGB} GB free right now` : "Couldn't read");
+  row(dl, "Graphics", hw.gpu ? `${hw.gpu}${hw.vramGB ? `, ${hw.vramGB} GB` : ""}` : "Couldn't read");
+  row(dl, "Free disk", hw.diskFreeGB != null ? `${hw.diskFreeGB} GB on drive ${hw.drive}:` : "Couldn't read");
+  b.append(dl);
+
+  b.append(el("h3", null, "Ollama"));
+  const oc = el("div", "card");
+  if (!S.ollamaPath) {
+    oc.append(el("div", null, "Ollama isn't installed. Get it, install it, then reopen this."));
+    const a = el("a", "btn"); a.href = "https://ollama.com/download"; a.textContent = "Get Ollama"; a.style.cssText = "display:inline-flex;align-items:center;text-decoration:none";
+    oc.append(a);
+  } else if (!S.ollamaOn) {
+    oc.append(el("div", null, "Ollama is installed but not running."));
+    const btn = el("button", "btn", "Start Ollama");
+    btn.onclick = async () => { btn.disabled = true; btn.textContent = "Starting…"; await startOllama(); renderSetup(); };
+    oc.append(btn);
+  } else {
+    const exposed = !isLocalHost(S.ollamaHost);
+    oc.append(el("div", null, `Running, version ${S.ollamaVersion}.` + (exposed ? "" : " It only listens on this PC.")));
+    if (S.outdated) oc.append(el("div", "err", `This version has a known download flaw. Update to ${MIN_OLLAMA} or newer before downloading models.`));
+    if (exposed) oc.append(el("div", "err", `OLLAMA_HOST is set to ${S.ollamaHost}, so other devices may be able to reach Ollama, which has no password. Remove that setting unless you meant it.`));
+    if (S.outdated) {
+      const a = el("a", "btn ghost"); a.href = "https://ollama.com/download"; a.textContent = "Update Ollama"; a.style.cssText = "display:inline-flex;align-items:center;text-decoration:none";
+      oc.append(a);
+    }
+  }
+  b.append(oc);
+
+  b.append(el("h3", null, "Download"));
+  const rec = recommend(hw);
+  const dc = el("div", "card");
+  dc.append(el("div", "title", "Huihui Qwen4 35B A3B, abliterated"));
+  if (!rec || rec.none) {
+    dc.append(el("div", "verdict", rec ? `Too big for this PC. The smallest size needs about ${QUANTS.at(-1).gb + 3} GB of RAM plus graphics memory, beyond what's free for it here.` : "Couldn't read your memory, so I can't pick a size."));
+  } else {
+    const id = `${MODEL_REPO}:35b-a3b-${rec.tag}`;
+    const have = S.models.some((m) => m.name.toLowerCase() === id.toLowerCase());
+    dc.append(el("div", "verdict", `Best size for this PC: ${rec.tag}, ${rec.gb} GB download, about ${rec.need.toFixed(0)} GB of memory in use. ${rec.verdict}`));
+    const diskShort = hw.diskFreeGB != null && hw.diskFreeGB < rec.gb + 2;
+    if (diskShort) dc.append(el("div", "err", `Not enough free disk on ${hw.drive}: (${hw.diskFreeGB} GB free, ${(rec.gb + 2).toFixed(0)} GB needed). Free up space first.`));
+    const prog = el("div", "progress"); const bar = el("i"); prog.append(bar);
+    const ptxt = el("div", "small");
+    const btn = el("button", "btn", have ? "Downloaded" : S.pulling ? "Downloading…" : "Download");
+    btn.disabled = have || !!S.pulling || !S.ollamaOn || diskShort || S.outdated;
+    if (!S.ollamaOn && !have) ptxt.textContent = "Start Ollama first.";
+    else if (S.outdated && !have) ptxt.textContent = "Update Ollama first.";
+    btn.onclick = () => pull(id, bar, ptxt, btn);
+    dc.append(btn);
+    if (S.pulling) { dc.append(prog, ptxt); S.pulling.bar = bar; S.pulling.ptxt = ptxt; }
+    else { prog.hidden = true; dc.append(prog, ptxt); }
+    dc._prog = prog;
+  }
+  b.append(dc);
+
+  b.append(el("h3", null, "Your models"));
+  const ml = el("div", "models");
+  if (!S.models.length) ml.append(el("div", "small", S.ollamaOn ? "None yet." : "Start Ollama to see them."));
+  for (const m of S.models) { const r = el("div"); r.append(el("span", null, shortName(m.name)), el("span", null, (m.size / 1e9).toFixed(1) + " GB")); ml.append(r); }
+  b.append(ml);
+  b.append(el("p", "small", "Any model you add to Ollama shows up in the model menu."));
+}
+async function pull(id, bar, ptxt, btn) {
+  btn.disabled = true; btn.textContent = "Downloading…";
+  bar.parentElement.hidden = false;
+  S.pulling = { bar, ptxt };
+  let err = "";
+  const { done } = postStream("/api/pull", { model: id, stream: true }, (j) => {
+    if (j.error) { err = j.error; return; }
+    const p = S.pulling;
+    if (j.total && j.completed != null) {
+      p.bar.style.width = (j.completed / j.total * 100).toFixed(1) + "%";
+      p.ptxt.textContent = `${(j.completed / 1e9).toFixed(1)} of ${(j.total / 1e9).toFixed(1)} GB`;
+    } else if (j.status) p.ptxt.textContent = j.status.charAt(0).toUpperCase() + j.status.slice(1);
+  });
+  const res = await done;
+  const p = S.pulling; S.pulling = null;
+  if (err || res.code !== 0) {
+    p.ptxt.className = "err";
+    const net = !err || /timeout|connection|reset|EOF|network|stopped/i.test(err);
+    p.ptxt.textContent = `Download stopped. Ollama said: ${err || res.errText || "no answer"}.` + (net ? " Press Download to pick up where it left off." : "") +
+      (/architecture|unsupported|unknown/i.test(err) ? " If it mentions the model type, update Ollama from ollama.com/download." : "");
+    btn.disabled = false; btn.textContent = "Download";
+    return;
+  }
+  await refreshOllama();
+  setModel(id);
+  p.ptxt.textContent = "Downloaded. It's now picked in the model menu.";
+  btn.textContent = "Downloaded";
+}
+
+/* ---------- start ---------- */
+async function init() {
+  try { const r = await local("/api/ping", { signal: AbortSignal.timeout(3000) }); S.ready = r.ok; } catch { S.ready = false; }
+  if (!S.ready) { renderStatus(); setHeroNote(); return; }
+  S.hw = await readHardware();
+  await loadChats();
+  await refreshOllama();
+  setHeroNote();
+  if (!S.ollamaOn || !S.models.length) openSetup();
+}
+async function quit() {
+  await local("/api/quit", { method: "POST" }).catch(() => {});
+  document.body.replaceChildren(el("p", "small", "Seed Chat is closed. You can close this window. Ollama keeps running until you quit it from the system tray."));
+  document.body.style.cssText = "display:grid;place-items:center;height:100vh";
+}
+function setHeroNote() {
+  const n = $("heroNote"); n.replaceChildren();
+  if (!S.ready) n.append("Start Seed Chat with Start Seed Chat.bat in its folder.");
+}
+
+/* ---------- events ---------- */
+$("input").addEventListener("input", autosize);
+$("input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+$("send").onclick = send;
+$("newChat").onclick = newChat;
+$("openSetup").onclick = openSetup;
+$("quitApp").onclick = quit;
+$("closeSetup").onclick = () => { $("sheetBg").hidden = true; };
+$("sheetBg").addEventListener("click", (e) => { if (e.target === $("sheetBg")) $("sheetBg").hidden = true; });
+$("modelBtn").onclick = (e) => { e.stopPropagation(); $("modelMenu").hidden ? openModelMenu() : closeModelMenu(); };
+$("thinkBtn").onclick = () => { S.think = !S.think; store.set("think", S.think); renderModelName(); };
+$("stripSteps").onclick = () => { const last = S.current?.messages.at(-1); last?._node?.classList.add("open"); scrollDown(true); };
+$("menuToggle").onclick = () => $("app").classList.toggle("side-open");
+document.addEventListener("click", (e) => { if (!$("modelMenu").hidden && !$("modelMenu").contains(e.target)) closeModelMenu(); });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { closeModelMenu(); $("sheetBg").hidden = true; $("app").classList.remove("side-open"); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n" && !e.shiftKey) { e.preventDefault(); newChat(); }
+});
+
+/* ---------- boot ---------- */
+{ const l = document.createElement("link"); l.rel = "icon"; l.href = drawIcon(); document.head.append(l); }
+renderList(); renderModelName(); renderStatus(); setHeroNote();
+init().then(() => { renderStatus(); setHeroNote(); });
