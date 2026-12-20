@@ -69,7 +69,7 @@ function New-HelperShortcut([string]$path, [string]$dir, [string]$extra) {
   $lnk.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $lnk.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $dir 'server.ps1')`" $extra".Trim()
   $lnk.WorkingDirectory = $dir
-  $lnk.IconLocation = (Join-Path $dir 'seedchat.ico') + ',0'
+  $lnk.IconLocation = (Join-Path $dir 'seed.ico') + ',0'
   $lnk.Description = 'Seed Chat'
   $lnk.Save()
 }
@@ -116,9 +116,8 @@ if ($here -ine $target) {
   # If copying failed, keep running from here.
 } else {
   try {
-    if (Find-AppShortcut) { Remove-OldShortcuts }
-    elseif (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'Seed Chat.lnk'))) { Install-Shortcuts $installDir }
-    if (-not (Test-Path (Join-Path $installDir 'data\autostart-off')) -and -not (Test-Path $autoStartLink)) { Set-AutoStart $true }
+    if (Find-AppShortcut) { Remove-OldShortcuts } else { Install-Shortcuts $installDir }   # rewritten each start so icon changes show up
+    if (-not (Test-Path (Join-Path $installDir 'data\autostart-off'))) { Set-AutoStart $true }
   } catch {}
 }
 
