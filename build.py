@@ -57,11 +57,6 @@ def inline_js(name):
 
 rep('<meta name="color-scheme" content="dark">\n',
     '<meta name="color-scheme" content="dark">\n' + csp + font_css + inline_js("marked.min.js") + inline_js("purify.min.js"))
-rep('      <button class="setup-btn" id="openSetup">Models and setup</button>',
-    '      <button class="setup-btn" id="openSetup">Models and setup</button>\n'
-    '      <button class="setup-btn" id="quitApp">Close Seed Chat</button>')
-rep('<p class="sub" id="sheetSub">Everything here runs on your PC. Nothing is sent online.</p>',
-    '<p class="sub" id="sheetSub">Everything here runs on your PC. Chats never leave it.</p>')
 
 assert "</script" not in app
 page = page.replace("/*APP*/", app)

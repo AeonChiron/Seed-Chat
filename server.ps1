@@ -44,6 +44,47 @@ function Get-AppVersion {
   if (Test-Path $f) { (Get-Content $f -Raw).Trim() } else { '0.0.0' }
 }
 
+# Seed Chat installs itself in its own app folder (outside OneDrive, which would upload the chats)
+# and adds "Seed Chat" to the desktop and Start menu. From there it can be pinned to the taskbar.
+$installDir = Join-Path $env:LOCALAPPDATA 'Programs\SeedChat'
+function Install-Shortcuts([string]$dir) {
+  $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  $ws = New-Object -ComObject WScript.Shell
+  foreach ($folder in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
+    if (-not $folder) { continue }
+    $lnk = $ws.CreateShortcut((Join-Path $folder 'Seed Chat.lnk'))
+    $lnk.TargetPath = $ps
+    $lnk.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $dir 'server.ps1')`""
+    $lnk.WorkingDirectory = $dir
+    $lnk.IconLocation = (Join-Path $dir 'seedchat.ico') + ',0'
+    $lnk.Description = 'Seed Chat'
+    $lnk.Save()
+  }
+}
+function Start-Installed([bool]$noOpen) {
+  $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$(Join-Path $installDir 'server.ps1')`"")
+  if ($noOpen) { $a += '-NoOpen' }
+  Start-Process powershell -ArgumentList $a -WindowStyle Hidden
+}
+$here = [IO.Path]::GetFullPath($root).TrimEnd('\')
+$target = [IO.Path]::GetFullPath($installDir).TrimEnd('\')
+if ($here -ine $target) {
+  if (Test-Path (Join-Path $installDir 'server.ps1')) {
+    # Already installed: never copy old chats over newer ones, just open the installed app.
+    Start-Installed $NoOpen.IsPresent; exit
+  }
+  New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+  & robocopy $root $installDir /E /XD (Join-Path $root 'backup') /NFL /NDL /NJH /NJS /NP | Out-Null
+  if ($LASTEXITCODE -lt 8) {
+    try { Install-Shortcuts $installDir } catch {}
+    try { [IO.File]::WriteAllText((Join-Path $root 'MOVED.txt'), "Seed Chat now lives in $installDir.`r`nOpen it from the Seed Chat icon on your desktop or Start menu.`r`nYour chats were copied there, so you can delete this folder.", $utf8) } catch {}
+    Start-Installed $NoOpen.IsPresent; exit
+  }
+  # If copying failed, keep running from here.
+} else {
+  try { if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'Seed Chat.lnk'))) { Install-Shortcuts $installDir } } catch {}
+}
+
 New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
 $listener = New-Object System.Net.HttpListener
 $listener.Prefixes.Add($base)
@@ -210,7 +251,7 @@ function Install-Update {
 
 Write-Host ''
 Write-Host "  Seed Chat $(Get-AppVersion) is running on this PC only."
-Write-Host '  Close this window to stop it.'
+Write-Host '  To stop it, use Close Seed Chat in the app.'
 Write-Host ''
 if (-not $NoOpen) { Open-Window }
 
@@ -278,5 +319,5 @@ while ($listener.IsListening) {
 $listener.Close()
 if ($restart) {
   # server.ps1 itself was updated: start the new one. The app window stays open and reconnects.
-  Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $root 'server.ps1')`"", '-NoOpen') -WindowStyle Minimized
+  Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$(Join-Path $root 'server.ps1')`"", '-NoOpen') -WindowStyle Hidden
 }

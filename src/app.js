@@ -5,14 +5,6 @@ const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const API = "http://127.0.0.1:11434";
 // huihui-ai's own Ollama builds: same model as the Hugging Face repo, but as single downloads
 // (every file in the Hugging Face repo is split in parts, which Ollama can't pull).
-const MODEL_REPO = "huihui_ai/Qwen4-abliterated";
-// Sizes as listed on ollama.com/huihui_ai/Qwen4-abliterated/tags (GB). Biggest that fits wins.
-const QUANTS = [
-  { tag: "UD-Q4_K_M", gb: 36 },
-  { tag: "UD-IQ4_XS", gb: 33 },
-  { tag: "UD-Q3_K_XL", gb: 32 },
-  { tag: "UD-IQ2_M", gb: 28 },
-];
 const CTX = 32768;
 // Model downloads before 0.35.0 have a path traversal flaw (CVE-2026-103663).
 const MIN_OLLAMA = "0.35.0";
@@ -118,20 +110,6 @@ async function readHardware() {
     S.ollamaHost = j.ollamaHost || "";
   } catch {}
   return out;
-}
-function recommend(hw) {
-  if (!hw || !hw.totalGB) return null;
-  const usable = hw.totalGB + hw.vramGB - 8; // keep 8 GB for Windows and your apps
-  for (const q of QUANTS) {
-    const need = q.gb + 3; // model + a 32k context
-    if (need <= usable) {
-      const onGpu = need <= hw.vramGB;
-      return { ...q, need, verdict: onGpu ? "Fits on your graphics card. Should run fast." :
-        hw.vramGB >= 6 ? "Splits between your graphics card and RAM. Only about 3B parameters work per word, so it should still run at a usable speed." :
-        "Runs mostly on your processor and RAM. It will work but replies will be slow." };
-    }
-  }
-  return { none: true, usable };
 }
 
 /* ---------- chats, saved next to the app in data\chats.json ---------- */
@@ -365,7 +343,7 @@ async function runReply(chat, ai, think) {
     ai.thinking = ""; return runReply(chat, ai, false);
   }
   if (errMsg) ai.error = `Ollama said: ${errMsg}` + (/shared object initialization failed/i.test(errMsg) ? "\nThis is a known Ollama bug on RTX 50-series cards. Close some apps to free memory and send again." : "") + (/architecture|unknown model|unsupported/i.test(errMsg) ? "\nYour Ollama may be too old for this model. Update it from ollama.com/download." : "");
-  else if (!ai.content && !ai.stopped && res.code !== 0) ai.error = "Couldn't reach Ollama. Open Models and setup to check it's running.";
+  else if (!ai.content && !ai.stopped && res.code !== 0) ai.error = "Couldn't reach Ollama. Open Setup to check it's running.";
   if (ai.thinking && ai.thinkSecs == null) ai.thinkSecs = Math.max(1, Math.round((performance.now() - t0) / 1000));
   ai.done = true; chat.updated = Date.now();
   updateAi(ai._node, ai); setBusy(false); saveChats(); renderList();
@@ -381,8 +359,8 @@ function openModelMenu() {
   const menu = $("modelMenu"), btn = $("modelBtn");
   menu.replaceChildren();
   if (!S.models.length) {
-    menu.append(el("div", "empty", S.ollamaOn ? "No models yet. Download one in Models and setup." : "Ollama isn't running. Open Models and setup."));
-    const b = el("button", null, "Open Models and setup"); b.onclick = () => { closeModelMenu(); openSetup(); }; menu.append(b);
+    menu.append(el("div", "empty", S.ollamaOn ? "No models yet. Download one in Models." : "Ollama isn't running. Open Setup."));
+    const b = el("button", null, "Open Models"); b.onclick = () => { closeModelMenu(); openModels(); }; menu.append(b);
   }
   for (const m of S.models) {
     const b = el("button", m.name === S.model ? "on" : null);
@@ -404,6 +382,8 @@ function closeModelMenu() { $("modelMenu").hidden = true; $("modelBtn").setAttri
 /* ---------- setup sheet ---------- */
 function row(dl, k, v) { dl.append(el("dt", null, k), el("dd", null, v)); }
 async function openSetup() {
+  $("sheetTitle").textContent = "Setup";
+  $("sheetSub").textContent = "Everything here runs on your PC. Chats never leave it.";
   $("sheetBg").hidden = false;
   await renderSetup();
 }
@@ -411,7 +391,7 @@ async function renderSetup() {
   const b = $("sheetBody"); b.replaceChildren();
   if (!S.ready) {
     const card = el("div", "card");
-    card.append(el("div", null, "Seed Chat isn't running. Open your Seed Chat folder and double-click Start Seed Chat.bat. This page then opens by itself."));
+    card.append(el("div", null, "Seed Chat isn't running. Open it from the Seed Chat icon on your desktop or Start menu."));
     b.append(card); return;
   }
   b.append(el("p", "small", "Checking your PC…"));
@@ -450,39 +430,6 @@ async function renderSetup() {
   }
   b.append(oc);
 
-  b.append(el("h3", null, "Download"));
-  const rec = recommend(hw);
-  const dc = el("div", "card");
-  dc.append(el("div", "title", "Huihui Qwen4 35B A3B, abliterated"));
-  if (!rec || rec.none) {
-    dc.append(el("div", "verdict", rec ? `Too big for this PC. The smallest size needs about ${QUANTS.at(-1).gb + 3} GB of RAM plus graphics memory, beyond what's free for it here.` : "Couldn't read your memory, so I can't pick a size."));
-  } else {
-    const id = `${MODEL_REPO}:35b-a3b-${rec.tag}`;
-    const have = S.models.some((m) => m.name.toLowerCase() === id.toLowerCase());
-    dc.append(el("div", "verdict", `Best size for this PC: ${rec.tag}, ${rec.gb} GB download, about ${rec.need.toFixed(0)} GB of memory in use. ${rec.verdict}`));
-    const diskShort = hw.diskFreeGB != null && hw.diskFreeGB < rec.gb + 2;
-    if (diskShort) dc.append(el("div", "err", `Not enough free disk on ${hw.drive}: (${hw.diskFreeGB} GB free, ${(rec.gb + 2).toFixed(0)} GB needed). Free up space first.`));
-    const prog = el("div", "progress"); const bar = el("i"); prog.append(bar);
-    const ptxt = el("div", "small");
-    const btn = el("button", "btn", have ? "Downloaded" : S.pulling ? "Downloading…" : "Download");
-    btn.disabled = have || !!S.pulling || !S.ollamaOn || diskShort || S.outdated;
-    if (!S.ollamaOn && !have) ptxt.textContent = "Start Ollama first.";
-    else if (S.outdated && !have) ptxt.textContent = "Update Ollama first.";
-    btn.onclick = () => pull(id, bar, ptxt, btn);
-    dc.append(btn);
-    if (S.pulling) { dc.append(prog, ptxt); S.pulling.bar = bar; S.pulling.ptxt = ptxt; }
-    else { prog.hidden = true; dc.append(prog, ptxt); }
-    dc._prog = prog;
-  }
-  b.append(dc);
-
-  b.append(el("h3", null, "Your models"));
-  const ml = el("div", "models");
-  if (!S.models.length) ml.append(el("div", "small", S.ollamaOn ? "None yet." : "Start Ollama to see them."));
-  for (const m of S.models) { const r = el("div"); r.append(el("span", null, shortName(m.name)), el("span", null, (m.size / 1e9).toFixed(1) + " GB")); ml.append(r); }
-  b.append(ml);
-  b.append(el("p", "small", "Any model you add to Ollama shows up in the model menu."));
-
   b.append(el("h3", null, "Voice typing"));
   await voiceReady();
   b.append(voiceCard());
@@ -498,7 +445,7 @@ async function renderSetup() {
 async function pull(id, bar, ptxt, btn) {
   btn.disabled = true; btn.textContent = "Downloading…";
   bar.parentElement.hidden = false;
-  S.pulling = { bar, ptxt };
+  S.pulling = { id, bar, ptxt };
   let err = "";
   const { done } = postStream("/api/pull", { model: id, stream: true }, (j) => {
     if (j.error) { err = j.error; return; }
@@ -520,8 +467,138 @@ async function pull(id, bar, ptxt, btn) {
   }
   await refreshOllama();
   setModel(id);
-  p.ptxt.textContent = "Downloaded. It's now picked in the model menu.";
-  btn.textContent = "Downloaded";
+  toast(`Downloaded. ${pillName(id)} is now picked in the model menu.`, 5000);
+  if (!$("sheetBg").hidden && $("sheetTitle").textContent === "Models") renderModels();
+  else { p.ptxt.textContent = "Downloaded. It's now picked in the model menu."; btn.textContent = "Downloaded"; }
+}
+
+/* ---------- models page ---------- */
+// Picked Dec 2026 from established makers, single-file Ollama downloads only.
+// gb = download size from ollama.com. moe = only part of the model works per word, so it stays quick
+// even when it doesn't fit on the graphics card.
+const CATALOG = [
+  // Normal models
+  { kind: "normal", id: "gemma4:e2b-it-q4_K_M", name: "Gemma 4 E2B", maker: "Google", gb: 4.6, note: "Tiny and quick. Good for older PCs and laptops." },
+  { kind: "normal", id: "gemma4:e4b-it-q4_K_M", name: "Gemma 4 E4B", maker: "Google", gb: 6.6, note: "Small all-rounder that also reads images." },
+  { kind: "normal", id: "gemma4:12b-it-q4_K_M", name: "Gemma 4 12B", maker: "Google", gb: 8.0, note: "A step up in quality, still light." },
+  { kind: "normal", id: "gpt-oss:20b", name: "gpt-oss 20B", maker: "OpenAI", gb: 14, moe: true, note: "OpenAI's open model. Strong reasoning for its size." },
+  { kind: "normal", id: "gemma4:26b-a4b-it-q4_K_M", name: "Gemma 4 26B A4B", maker: "Google", gb: 18, moe: true, note: "Fast for its size: only 4B parameters work per word." },
+  { kind: "normal", id: "qwen3.8:27b-q4_K_M", name: "Qwen 3.8 27B", maker: "Alibaba", gb: 18, trending: true, note: "One of the most downloaded models right now. Great at coding." },
+  { kind: "normal", id: "gemma4:31b-it-q4_K_M", name: "Gemma 4 31B", maker: "Google", gb: 20, note: "Google's biggest Gemma 4 that runs at home." },
+  { kind: "normal", id: "nemotron-3.5-lightning:30b-a3b-q4_K_M", name: "Nemotron 3.5 Lightning", maker: "NVIDIA", gb: 25, moe: true, trending: true, note: "Built for long tasks, with a 1M-word memory." },
+  { kind: "normal", id: "qwen4:35b-a3b-q4_K_M", name: "Qwen 4 35B A3B", maker: "Alibaba", gb: 37, moe: true, trending: true, note: "Alibaba's newest. The original of the abliterated Qwen4." },
+  { kind: "normal", id: "mistral-5-nano:95b-a7b-q4_K_M", name: "Mistral 5 Nano", maker: "Mistral", gb: 53, moe: true, trending: true, note: "Brand new and large. Needs a lot of memory." },
+  // Abliterated (refusals removed) - all by huihui-ai, the best-known maker of these
+  { kind: "abliterated", id: "huihui_ai/qwen3.5-abliterated:4B", name: "Qwen 3.5 4B", maker: "huihui-ai", gb: 3.3, note: "Smallest useful one. Runs on almost any PC." },
+  { kind: "abliterated", id: "huihui_ai/gemma-4-abliterated:E4b-qat", name: "Gemma 4 E4B", maker: "huihui-ai", gb: 6.3, note: "Small, quick, reads images." },
+  { kind: "abliterated", id: "huihui_ai/qwen3.5-abliterated:9b", name: "Qwen 3.5 9B", maker: "huihui-ai", gb: 6.6, note: "Good everyday pick for 8 GB graphics cards." },
+  { kind: "abliterated", id: "huihui_ai/gemma-4-abliterated:12b", name: "Gemma 4 12B", maker: "huihui-ai", gb: 7.6, trending: true, note: "Part of huihui's most downloaded family (1.5M)." },
+  { kind: "abliterated", id: "huihui_ai/gpt-oss-abliterated:20b", name: "gpt-oss 20B", maker: "huihui-ai", gb: 14, moe: true, note: "OpenAI's open model with refusals removed." },
+  { kind: "abliterated", id: "huihui_ai/Qwen3.8-abliterated:27b", name: "Qwen 3.8 27B", maker: "huihui-ai", gb: 18, trending: true, note: "Strong coder. Very popular." },
+  { kind: "abliterated", id: "huihui_ai/gemma-4-abliterated:31b", name: "Gemma 4 31B", maker: "huihui-ai", gb: 20, note: "Big Gemma, refusals removed." },
+  { kind: "abliterated", id: "huihui_ai/Qwen4-abliterated:35b-a3b-UD-Q3_K_XL", name: "Qwen 4 35B A3B", maker: "huihui-ai", gb: 32, moe: true, trending: true, note: "huihui's newest. The one you run now." },
+  { kind: "abliterated", id: "huihui_ai/gemma-4-abliterated:48b", name: "Gemma 4 48B", maker: "huihui-ai", gb: 33, note: "The largest Gemma 4. Slow unless you have lots of memory." },
+];
+S.modelsTab = store.get("modelsTab", "normal");
+
+// Rule of thumb: about 2 GB more than the download for a 32k-word conversation; keep 8 GB of RAM for Windows.
+function fit(gb, moe, hw) {
+  if (!hw || !hw.totalGB) return null;
+  const vram = hw.vramGB || 0, room = vram + hw.totalGB - 8;
+  if (gb + 2 <= vram) return { cls: "fast", label: "Fast on your PC" };
+  if (gb + 2 <= room) return moe ? { cls: "ok", label: "Runs well on your PC" } : { cls: "slow", label: "Runs, but slowly" };
+  return { cls: "no", label: "Too big for your PC" };
+}
+function ruleOfThumb(hw) {
+  const c = el("div", "card rule");
+  if (!hw || !hw.totalGB) { c.append(el("div", null, "Couldn't read this PC's memory, so the badges are missing. As a rule, pick a model whose download is a bit smaller than your graphics card's memory.")); return c; }
+  const vram = hw.vramGB || 0, room = Math.max(0, Math.floor(vram + hw.totalGB - 10));
+  c.append(el("div", "title", "Which size fits your PC"));
+  const ul = el("ul", "rule-list");
+  const li = (t) => ul.append(el("li", null, t));
+  if (vram >= 4) li(`Up to about ${Math.max(1, Math.floor(vram - 2))} GB: fits on your graphics card (${hw.gpu ? hw.gpu.replace(/^NVIDIA GeForce /, "") : "GPU"}, ${vram} GB). Fastest.`);
+  li(`Up to about ${room} GB: shares your graphics card and ${hw.totalGB} GB of RAM. Models marked "Runs well" stay quick because only part of them works at a time. The others get slow.`);
+  li(`Bigger than ${room} GB: won't run on this PC.`);
+  c.append(ul);
+  c.append(el("div", "small", "Bigger models are smarter but slower. Close games and heavy apps before chatting so the model has room."));
+  return c;
+}
+async function openModels() {
+  $("sheetTitle").textContent = "Models";
+  $("sheetSub").textContent = "Download models to your PC. They run here, offline.";
+  $("sheetBg").hidden = false;
+  await renderModels();
+}
+async function renderModels() {
+  const b = $("sheetBody"); b.replaceChildren();
+  if (!S.ready) { b.append(el("div", "card", "Seed Chat isn't running. Open it from the Seed Chat icon on your desktop or Start menu.")); return; }
+  if (!S.hw) S.hw = await readHardware();
+  await refreshOllama();
+  b.replaceChildren();
+  if (!S.ollamaOn) {
+    const c = el("div", "card");
+    c.append(el("div", null, S.ollamaPath ? "Ollama isn't running, so models can't be downloaded yet." : "Seed Chat needs Ollama to run models. It isn't installed yet."));
+    const go = el("button", "btn", "Open Setup"); go.onclick = openSetup; c.append(go);
+    b.append(c);
+  }
+  // Installed
+  b.append(el("h3", null, "On your PC"));
+  const mine = el("div", "models");
+  if (!S.models.length) mine.append(el("div", "small", S.ollamaOn ? "No models yet. Pick one below." : "Start Ollama to see them."));
+  for (const m of S.models) {
+    const r = el("div", "mrow");
+    const info = el("div", "minfo");
+    info.append(el("div", "mname", pillName(m.name)), el("div", "mmeta", `${(m.size / 1e9).toFixed(1)} GB`));
+    const use = el("button", "pill", m.name === S.model ? "In use" : "Use");
+    use.disabled = m.name === S.model;
+    use.onclick = () => { setModel(m.name); renderModels(); toast(`Now using ${pillName(m.name)}.`); };
+    r.append(info, use); mine.append(r);
+  }
+  b.append(mine);
+
+  b.append(ruleOfThumb(S.hw));
+
+  // Recommended
+  b.append(el("h3", null, "Recommended"));
+  const tabs = el("div", "seg"); tabs.setAttribute("role", "tablist");
+  for (const [k, label] of [["normal", "Normal"], ["abliterated", "Abliterated"]]) {
+    const t = el("button", null, label); t.setAttribute("role", "tab"); t.setAttribute("aria-selected", String(S.modelsTab === k));
+    t.onclick = () => { S.modelsTab = k; store.set("modelsTab", k); renderModels(); };
+    tabs.append(t);
+  }
+  b.append(tabs);
+  b.append(el("p", "small", S.modelsTab === "abliterated"
+    ? "Abliterated models have their refusals removed, so they answer things the original would decline. All of these are by huihui-ai. Smallest first."
+    : "Made by Google, OpenAI, Alibaba, NVIDIA and Mistral. Smallest first."));
+  const list = el("div", "models");
+  for (const c of CATALOG.filter((x) => x.kind === S.modelsTab).sort((a, b) => a.gb - b.gb)) {
+    const r = el("div", "mrow");
+    const info = el("div", "minfo");
+    const top = el("div", "mname", c.name);
+    if (c.trending) top.append(el("span", "tag", "Trending"));
+    const f = fit(c.gb, c.moe, S.hw);
+    const meta = el("div", "mmeta", `${c.maker}, ${c.gb} GB`);
+    if (f) meta.append(el("span", "fit " + f.cls, f.label));
+    info.append(top, meta, el("div", "mnote", c.note));
+    const have = S.models.some((m) => m.name.toLowerCase() === c.id.toLowerCase());
+    const right = el("div", "mact");
+    const btn = el("button", have ? "pill" : "btn", have ? (S.model === c.id ? "In use" : "Use") : "Download");
+    const prog = el("div", "progress"); const bar = el("i"); prog.append(bar); prog.hidden = true;
+    const ptxt = el("div", "small");
+    if (have) { btn.disabled = S.model === c.id; btn.onclick = () => { setModel(c.id); renderModels(); toast(`Now using ${c.name}.`); }; }
+    else {
+      const diskShort = S.hw?.diskFreeGB != null && S.hw.diskFreeGB < c.gb + 2;
+      btn.disabled = !S.ollamaOn || S.outdated || diskShort || (!!S.pulling && S.pulling.id !== c.id) || f?.cls === "no";
+      if (diskShort) ptxt.textContent = "Not enough free disk.";
+      if (S.pulling && S.pulling.id === c.id) { btn.disabled = true; btn.textContent = "Downloading…"; prog.hidden = false; S.pulling.bar = bar; S.pulling.ptxt = ptxt; }
+      btn.onclick = () => pull(c.id, bar, ptxt, btn);
+    }
+    right.append(btn);
+    info.append(prog, ptxt);
+    r.append(info, right); list.append(r);
+  }
+  b.append(list);
+  b.append(el("p", "small", "Any model you add to Ollama yourself also shows up here and in the model menu."));
 }
 
 /* ---------- toast ---------- */
@@ -735,7 +812,7 @@ async function init() {
   voiceReady();
   setHeroNote();
   checkUpdateQuietly();
-  if (!S.ollamaOn || !S.models.length) openSetup();
+  if (!S.ollamaOn) openSetup(); else if (!S.models.length) openModels();
 }
 async function quit() {
   await local("/api/quit", { method: "POST" }).catch(() => {});
@@ -753,6 +830,7 @@ $("input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shif
 $("send").onclick = send;
 $("newChat").onclick = newChat;
 $("openSetup").onclick = openSetup;
+$("openModels").onclick = openModels;
 $("quitApp").onclick = quit;
 $("micBtn").onclick = micClick;
 $("updateBtn").onclick = updateClick;
