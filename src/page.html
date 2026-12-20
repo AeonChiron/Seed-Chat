@@ -161,6 +161,7 @@ button:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid va
   font:1.0625rem/1.55 var(--font);padding:1.25rem 1.375rem 0.5rem;min-height:4rem;max-height:15rem}
 .composer textarea::placeholder{color:var(--dim)}
 .hero-sub{margin:0;color:var(--muted);font-size:1.0625rem;text-align:center}
+.hero-logo{width:clamp(5.5rem,9vw,8.5rem);height:auto;margin-bottom:0.25rem}
 .strip{display:none;align-items:center;justify-content:space-between;gap:0.75rem;margin:0.25rem 0 0;padding:0.5625rem 1.375rem;
   background:linear-gradient(90deg,rgba(63,124,255,.08),rgba(63,124,255,.38));
   border-top:1px solid rgba(120,160,255,.25);font-size:0.8438rem;color:#cfdcff}
@@ -204,7 +205,7 @@ button:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid va
 .install-banner{position:fixed;inset:0;z-index:35;display:grid;place-items:center;background:rgba(3,4,8,.7);backdrop-filter:blur(6px)}
 .install-banner[hidden]{display:none}
 .install-banner .card{max-width:30rem;text-align:center;align-items:center;padding:1.75rem}
-.install-banner img{width:5rem;height:5rem;border-radius:1.1rem}
+.install-banner img{width:7rem;height:7rem}
 .update:disabled{cursor:default}
 .update.has-update{color:#fff;border-color:rgba(124,107,255,.7);background:rgba(124,107,255,.28);box-shadow:0 0 1.375rem rgba(124,107,255,.35)}
 .update .udot{display:none;width:0.4375rem;height:0.4375rem;border-radius:50%;background:#b8adff;box-shadow:0 0 0.5rem #b8adff}
@@ -318,6 +319,7 @@ a{color:#a9bcff}
     </button>
 
     <section class="hero" id="hero">
+      <img class="hero-logo" src="/icons/seed-hero.png" alt="" width="640" height="640">
       <h1>What are we working on, Seed?</h1>
       <p class="hero-sub">Private, on your PC. Ask anything, or press the mic and talk.</p>
       <p class="hero-note" id="heroNote"></p>
@@ -359,7 +361,7 @@ a{color:#a9bcff}
 <div class="toast" id="toast" role="status" hidden></div>
 <div class="install-banner" id="installBanner" hidden>
   <div class="card">
-    <img src="/icons/seed-192.png" alt="">
+    <img src="/icons/seed-hero.png" alt="">
     <div class="title" style="font-size:1.25rem">Install Seed Chat</div>
     <div class="small" style="font-size:0.9375rem">This gives Seed Chat its own icon on the taskbar and in the Start menu, instead of Edge's.</div>
     <div class="btns" style="justify-content:center"><button class="btn" id="installNow">Install Seed Chat</button><button class="btn ghost" id="installLater">Not now</button></div>
